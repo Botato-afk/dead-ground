@@ -1,26 +1,34 @@
 import { MAPS, getMap } from './data/maps.js';
-import { CHARACTERS, CHARACTER_IDS, MAX_LEVEL } from './data/characters.js';
+import { CHARACTERS } from './data/characters.js';
 import { WEAPONS } from './data/weapons.js';
 import { ZOMBIES } from './data/zombies.js';
-import { loadProfile, saveProfile, upgradeCost, defaultProfile } from './profile.js';
+import { loadProfile, saveProfile, defaultProfile } from './profile.js';
 import { Audio } from './audio.js';
 import { Net, DEFAULT_PORT, PROTOCOL, normalizeCode } from './net.js';
 import { Session } from './session.js';
 import { measureRefresh } from './render/renderer.js';
 import { esc } from './hud.js';
+// test / automation harnesses (also perf, trailer, stresslive below): used only under __HARNESS__,
+// so release builds leave them out
 import { runSmoke, runCrashTest } from './smoke.js';
 import { BINDS, RESERVED, MOUSE_BUTTONS, resolveBinds, keyName, normCode } from './keybinds.js';
 import { GFX, GFX_VERSION, renderQuality } from './gfx.js';
 import { runPerf } from './perf.js';
 import { runTrailer, recordFinale } from './trailer.js';
 import { runStress } from './stresslive.js';
+import { runPlaytest } from './harness/playtest.js';
 import { playFinale, finalePlaying, stopFinale } from './finale.js';
-import { portraitURL } from './render/sprites.js';
+
 import { MenuBackdrop } from './menubg.js';
 import { BUG_MAX, BUG_KEEP, AUTO_MAX, checkReport, newReportId, sendReport, errorReportText } from './bugreport.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
+
+// player names (also untrusted ones from guests)
+const cleanName = (s) => String(s || '').trim().slice(0, 16) || 'Survivor';
+// a player's look and name: a plain Survivor until their first level-up picks a skill
+const charOf = (id) => CHARACTERS[id] || CHARACTERS.survivor;
 
 class App {
   constructor() {
@@ -76,20 +84,21 @@ class App {
     $('#pause-master').addEventListener('input', (e) => this.setSetting('master', +e.target.value));
     $('#intro-go').addEventListener('click', () => this.closeIntro());
     $('#error-close').addEventListener('click', () => $('#overlay-error').classList.remove('show'));
-    $('#error-copy').addEventListener('click', () => {
-      const text = $('#error-text').textContent;
-      (window.native ? window.native.copyText(text) : navigator.clipboard.writeText(text)).then(() => this.toast('Error copied'));
-    });
+    $('#error-copy').addEventListener('click', () => this.copy($('#error-text').textContent, 'Error copied'));
     this.bindSettings();
     this.bindBugs();
     this.show('main');
     const args = window.native ? await window.native.args() : {};
-    if (args.smoke) runSmoke(this);
-    if (args.perf) runPerf(this, { vector: args.vector });
-    if (args.crashtest) runCrashTest(this, args.crashtest === 'live');
-    if (args.stress) runStress(this, args.stress);
-    else if (args.finale) recordFinale(this);
-    else if (args.trailer) runTrailer(this);
+    // false in release builds (build.js --release): esbuild drops this and the harness modules
+    if (__HARNESS__) {
+      if (args.smoke) runSmoke(this);
+      if (args.perf) runPerf(this, { vector: args.vector });
+      if (args.crashtest) runCrashTest(this, args.crashtest === 'live');
+      if (args.playtest) runPlaytest(this, args.playtest);
+      if (args.stress) runStress(this, args.stress);
+      else if (args.finale) recordFinale(this);
+      else if (args.trailer) runTrailer(this);
+    }
     const crash = window.native && (await window.native.takeCrash());
     if (crash) this.reportError(`${crash.kind} (${crash.reason}${crash.exitCode !== undefined ? ', exit code ' + crash.exitCode : ''}) and restarted.${crash.detail ? '\n' + crash.detail : ''}`, 'Crash');
     this.retryPending();
@@ -105,10 +114,10 @@ class App {
       if (this.backdrop) this.backdrop.start();
     }
     if (name === 'main') this.renderMain();
-    if (name === 'chars') this.renderUpgrades();
     if (name === 'settings') this.renderSettings();
     if (name === 'howto') this.renderHowto();
     if (name === 'bugs') this.renderBugs();
+    if (name === 'lobby') this.renderLobby();
   }
 
   hideScreens() {
@@ -153,6 +162,10 @@ class App {
     t.classList.add('show');
     clearTimeout(this.toastT);
     this.toastT = setTimeout(() => t.classList.remove('show'), 2500);
+  }
+
+  copy(text, msg) {
+    (window.native ? window.native.copyText(text) : navigator.clipboard.writeText(text)).then(() => this.toast(msg));
   }
 
   reportError(err, kind = 'Error') {
@@ -248,7 +261,7 @@ class App {
   // ---------------------------------------------------------------- settings
   bindSettings() {
     $('#set-name').addEventListener('change', (e) => {
-      this.profile.name = e.target.value.trim().slice(0, 16) || 'Survivor';
+      this.profile.name = cleanName(e.target.value);
       this.save();
     });
     for (const k of ['master', 'sfx', 'music']) $('#set-' + k).addEventListener('input', (e) => this.setSetting(k, +e.target.value));
@@ -497,53 +510,17 @@ class App {
     this.saveT = setTimeout(() => this.save(), 400);
   }
 
-  // ---------------------------------------------------------------- upgrades
-  renderUpgrades() {
-    const p = this.profile;
-    $('#chars-salvage').textContent = `⚙ ${p.salvage} Salvage`;
-    $('#char-upgrades').innerHTML = CHARACTER_IDS.map((id) => {
-      const c = CHARACTERS[id];
-      const lvl = p.levels[id];
-      const cost = upgradeCost(lvl);
-      return `<div class="upg panel">
-        <img class="portrait" src="${portraitURL(id)}" alt="${c.name}">
-        <h3>${c.name}</h3><div class="role">${c.role}</div>
-        <div class="ab">${c.ability} — Level ${lvl}/${MAX_LEVEL}</div>
-        <div class="desc">${c.desc}</div>
-        <div class="passive">Passive: ${c.passive}</div>
-        <ol>${c.levels.map((l, i) => `<li class="${i < lvl ? 'have' : i === lvl ? 'next' : ''}">${l}</li>`).join('')}</ol>
-        <button class="${cost !== null && p.salvage >= cost ? 'big' : ''}" data-up="${id}" ${cost === null || p.salvage < cost ? 'disabled' : ''}>
-          ${cost === null ? 'MAX LEVEL' : `Upgrade — ⚙ ${cost}`}</button>
-      </div>`;
-    }).join('');
-    $$('[data-up]').forEach((b) => b.addEventListener('click', () => this.buyUpgrade(b.dataset.up) && this.renderUpgrades()));
-  }
-
-  // spend salvage on a character level; in a lobby the new level goes to everyone with the pick
-  buyUpgrade(id) {
-    const p = this.profile;
-    const cost = upgradeCost(p.levels[id]);
-    if (cost === null || p.salvage < cost) return false;
-    p.salvage -= cost;
-    p.levels[id]++;
-    this.save();
-    this.audio.play('perk');
-    if (this.lobby && !this.session && p.char === id) this.selectChar(id);
-    return true;
-  }
-
   // ---------------------------------------------------------------- lobby
   openLobby(kind, extra = {}) {
     const p = this.profile;
     const mapId = Math.min(p.unlocked, 5);
     this.lobby = {
       kind, mode: 'story', mapId, unlocked: p.unlocked,
-      players: [{ id: 0, name: p.name, char: p.char, level: p.levels[p.char], host: true }],
+      players: [{ id: 0, name: p.name, host: true }],
       ...extra,
     };
     $('#lobby-title').textContent = kind === 'solo' ? 'Play Solo' : kind === 'host' ? 'Host Co-op' : 'Co-op Lobby';
     this.show('lobby');
-    this.renderLobby();
   }
 
   async hostLobby() {
@@ -570,14 +547,13 @@ class App {
 
   copyCode() {
     const code = this.lobby && this.lobby.code;
-    if (!code) return;
-    (window.native ? window.native.copyText(code) : navigator.clipboard.writeText(code)).then(() => this.toast('Code copied: ' + code));
+    if (code) this.copy(code, 'Code copied: ' + code);
   }
 
   // byIP: direct connection to the host's LAN relay instead of the game code
   async joinGame(byIP = false) {
     if (this.joining) return;
-    const name = $('#join-name').value.trim().slice(0, 16) || 'Survivor';
+    const name = cleanName($('#join-name').value);
     const code = normalizeCode($('#join-code').value);
     const addr = $('#join-addr').value.trim();
     const port = +$('#join-port').value || DEFAULT_PORT;
@@ -590,7 +566,7 @@ class App {
     this.joining = true;
     if (this.net) this.net.close();
     this.net = new Net();
-    const hello = { name, char: this.profile.char, level: this.profile.levels[this.profile.char], v: PROTOCOL };
+    const hello = { name, v: PROTOCOL };
     try {
       const myId = byIP ? await this.net.join(addr, port, hello) : await this.net.joinCode(code, hello);
       this.myId = myId;
@@ -599,7 +575,6 @@ class App {
       this.lobby = { kind: 'client', mode: 'story', mapId: 1, unlocked: 1, players: [] };
       $('#lobby-title').textContent = 'Co-op Lobby';
       this.show('lobby');
-      this.renderLobby();
     } catch (e) {
       this.net = null;
       $('#join-status').textContent = byIP ? e.message + '. Check the address/port and that the host is in the lobby.' : e.message + '.';
@@ -615,17 +590,13 @@ class App {
       this.net = null;
     }
     this.lobby = null;
+    $('#overlay-pause').classList.remove('show');
+    $('#overlay-intro').classList.remove('show');
     this.show('main');
   }
 
   onDisconnected(reason) {
-    if (this.session) this.endSession();
-    if (this.net) this.net.close();
-    this.net = null;
-    this.lobby = null;
-    $('#overlay-pause').classList.remove('show');
-    $('#overlay-intro').classList.remove('show');
-    this.show('main');
+    this.leaveLobby();
     this.toast(reason);
   }
 
@@ -633,12 +604,14 @@ class App {
     return this.lobby && this.lobby.kind === 'client' ? this.myId : 0;
   }
 
+  lobbyPlayer(id) {
+    return this.lobby ? this.lobby.players.find((q) => q.id === id) : undefined;
+  }
+
   setMode(mode) {
     if (!this.lobby || this.lobby.kind === 'client' || this.lobby.mode === mode) return;
     this.lobby.mode = mode;
-    this.clearReady();
-    this.broadcastLobby();
-    this.renderLobby();
+    this.syncLobby(true);
   }
 
   selectMap(id) {
@@ -646,31 +619,12 @@ class App {
     if (id > this.lobby.unlocked) return this.toast('Beat the previous map to unlock this one.');
     if (id === this.lobby.mapId) return;
     this.lobby.mapId = id;
-    this.clearReady();
-    this.broadcastLobby();
-    this.renderLobby();
-  }
-
-  selectChar(id) {
-    const p = this.profile;
-    p.char = id;
-    this.save();
-    const level = p.levels[id];
-    if (this.lobby.kind === 'client') {
-      this.net.toHost({ t: 'char', char: id, level }); // the host un-readies us: a new pick needs a new ready
-    } else {
-      const me = this.lobby.players.find((q) => q.id === 0);
-      me.char = id;
-      me.level = level;
-      me.name = p.name;
-      this.broadcastLobby();
-    }
-    this.renderLobby();
+    this.syncLobby(true);
   }
 
   // guests only: tell the host we're ready (or not)
   toggleReady() {
-    const me = this.lobby.players.find((q) => q.id === this.myLobbyId);
+    const me = this.lobbyPlayer(this.myLobbyId);
     if (me) this.net.toHost({ t: 'ready', on: !me.ready });
   }
 
@@ -690,6 +644,13 @@ class App {
       const { mode, mapId, unlocked, players } = this.lobby;
       this.net.toClients({ t: 'lobby', mode, mapId, unlocked, players });
     }
+  }
+
+  // host: after a lobby change, send it to the guests and redraw (unready: a change that needs a new ready)
+  syncLobby(unready = false) {
+    if (unready) this.clearReady();
+    this.broadcastLobby();
+    if (!this.session) this.renderLobby();
   }
 
   renderLobby() {
@@ -723,34 +684,11 @@ class App {
         ${m.miniboss ? `<span class="chip boss">Mini-boss: ${ZOMBIES[m.miniboss].name}</span>` : ''}
         <span class="chip boss">Boss: ${ZOMBIES[m.boss].name}</span></div>
       <div class="chips">${m.newWeapons.map((w) => `<span class="chip gun">New: ${WEAPONS[w].name}</span>`).join('')}</div>`;
-    // characters
-    const me = L.players.find((p) => p.id === this.myLobbyId);
-    const myChar = me ? me.char : this.profile.char;
-    $('#char-pick').innerHTML = CHARACTER_IDS.map((id) => {
-      const c = CHARACTERS[id];
-      return `<button class="char-card ${id === myChar ? 'selected' : ''}" data-char="${id}">
-        <img class="portrait" src="${portraitURL(id)}" alt="${c.name}">
-        <div class="cname">${c.name}</div><div class="crole">${c.role}</div>
-        <div class="cab">${c.ability}</div><div class="clvl">Level ${this.profile.levels[id]}/${MAX_LEVEL}</div>
-      </button>`;
-    }).join('');
-    $$('[data-char]').forEach((b) => b.addEventListener('click', () => this.selectChar(b.dataset.char)));
-    // upgrade the picked survivor without leaving the lobby
-    const c = CHARACTERS[myChar], lvl = this.profile.levels[myChar], cost = upgradeCost(lvl);
-    const can = cost !== null && this.profile.salvage >= cost;
-    $('#lobby-upgrade').innerHTML = `<div class="lobup-info"><b>${c.name}</b> · ${c.ability} Level ${lvl}/${MAX_LEVEL}
-        <div class="lobup-next">${cost === null ? 'Fully upgraded' : 'Next: ' + c.levels[lvl]}</div></div>
-      <div class="lobup-buy"><span>⚙ ${this.profile.salvage}</span>
-        <button id="lobby-up" class="${can ? 'big' : ''}" ${can ? '' : 'disabled'}>${cost === null ? 'MAX LEVEL' : `Upgrade — ⚙ ${cost}`}</button></div>`;
-    $('#lobby-up').addEventListener('click', () => {
-      this.buyUpgrade(myChar);
-      this.renderLobby();
-    });
+    const me = this.lobbyPlayer(this.myLobbyId);
     // players
     const solo = L.kind === 'solo';
     $('#lobby-players').innerHTML = L.players.map((p) => `<div class="lp ${p.ready ? 'ready' : ''}"><div><b>${esc(p.name)}</b>${p.host ? '<span class="host-tag">HOST</span>' : ''}
-        ${solo || p.host ? '' : `<span class="ready-tag">${p.ready ? '✔ READY' : 'NOT READY'}</span>`}
-        <div class="lp-char">${CHARACTERS[p.char].name} · ${CHARACTERS[p.char].ability} Lv ${p.level}</div></div></div>`).join('');
+        ${solo || p.host ? '' : `<span class="ready-tag">${p.ready ? '✔ READY' : 'NOT READY'}</span>`}</div></div>`).join('');
     const net = $('#lobby-net');
     if (L.kind === 'host') {
       const lan = L.port ? `<div class="lan">Same network, no internet: join by IP <b>${(L.ips || []).join('</b> / <b>') || 'your IP'}</b> port ${L.port}</div>` : '';
@@ -766,7 +704,7 @@ class App {
     start.disabled = waiting > 0;
     start.classList.toggle('is-ready', meReady);
     $('#lobby-hint').textContent = isClient
-      ? meReady ? 'Ready! Waiting for the host to start the game...' : 'Pick your survivor, then Ready Up.'
+      ? meReady ? 'Ready! Waiting for the host to start the game...' : 'Ready Up when you are set.'
       : L.kind === 'host'
         ? `${L.players.length}/4 survivors. More players = more zombies, tougher zombies.${L.players.length > 1 ? ' Everyone has to ready up before you can start.' : ''}`
         : '';
@@ -784,36 +722,24 @@ class App {
         this.net.toClients({ t: 'kick', reason: 'Different game version: everyone needs the same version of Dead Ground' }, msg.id);
         return;
       }
-      L.players.push({ id: msg.id, name: String(d.name || 'Survivor').slice(0, 16), char: CHARACTERS[d.char] ? d.char : 'brick', level: Math.max(1, Math.min(5, d.level | 0 || 1)) });
+      L.players.push({ id: msg.id, name: cleanName(d.name) });
       this.toast((d.name || 'A survivor') + ' joined');
-      this.broadcastLobby();
-      this.renderLobby();
+      this.syncLobby();
     } else if (msg.t === 'leave') {
       if (L) {
-        const p = L.players.find((q) => q.id === msg.id);
+        const p = this.lobbyPlayer(msg.id);
         L.players = L.players.filter((q) => q.id !== msg.id);
         if (p) this.toast(p.name + ' left');
-        this.broadcastLobby();
-        if (!this.session) this.renderLobby();
+        this.syncLobby();
       }
       if (this.session && this.session.game) this.session.game.removePlayer(msg.id);
     } else if (msg.t === 'c') {
       const d = msg.d || {};
-      if (d.t === 'char' && L && !this.session) {
-        const p = L.players.find((q) => q.id === msg.from);
-        if (p && CHARACTERS[d.char]) {
-          if (p.char !== d.char) p.ready = false;
-          p.char = d.char;
-          p.level = Math.max(1, Math.min(5, d.level | 0 || 1));
-          this.broadcastLobby();
-          this.renderLobby();
-        }
-      } else if (d.t === 'ready' && L && !this.session) {
-        const p = L.players.find((q) => q.id === msg.from);
+      if (d.t === 'ready' && L && !this.session) {
+        const p = this.lobbyPlayer(msg.from);
         if (p) {
           p.ready = !!d.on;
-          this.broadcastLobby();
-          this.renderLobby();
+          this.syncLobby();
         }
       } else if (this.session) this.session.onNet(msg);
     }
@@ -834,7 +760,6 @@ class App {
     } else if (d.t === 'toLobby') {
       if (this.session) this.endSession();
       this.show('lobby');
-      this.renderLobby();
     } else if (this.session) this.session.onNet(msg);
   }
 
@@ -843,7 +768,7 @@ class App {
     if (!L || L.kind === 'client') return;
     if (this.notReady.length) return this.toast('Waiting for ' + this.notReady.map((q) => q.name).join(', ') + ' to ready up.');
     const seed = (Math.random() * 1e9) | 0;
-    const players = L.players.map((p) => ({ id: p.id, name: p.name, char: p.char, level: p.level }));
+    const players = L.players.map((p) => ({ id: p.id, name: p.name }));
     const opts = { mapId: L.mapId, mode: L.mode, seed, players, unlockedMap: L.unlocked };
     if (L.kind === 'host') this.net.toClients({ t: 'start', ...opts });
     this.startSession({ role: L.kind === 'host' ? 'host' : 'solo', net: this.net, localId: 0, ...opts });
@@ -902,17 +827,9 @@ class App {
     $('#overlay-pause').classList.remove('show');
     const role = this.session && this.session.role;
     this.endSession();
-    if (role === 'host') {
-      this.clearReady();
-      this.broadcastLobby();
-      this.net.toClients({ t: 'toLobby' });
-      this.show('lobby');
-      this.renderLobby();
-    } else if (role === 'client') {
-      this.leaveLobby();
-    } else {
-      this.show('main');
-    }
+    if (role === 'host') this.toLobby();
+    else if (role === 'client') this.leaveLobby();
+    else this.show('main');
   }
 
   // replay the end-of-story cutscene from the lobby, with the survivors picked there (yours first)
@@ -924,10 +841,12 @@ class App {
     if (finalePlaying() || !this.profile.completed.includes(5)) return;
     const team = this.lobby ? this.lobby.players : [], id = this.myLobbyId;
     // a guest watching isn't ready: the host can't start a game they can't see
-    const me = team.find((q) => q.id === id);
+    const me = this.lobbyPlayer(id);
     if (this.lobby && this.lobby.kind === 'client' && me && me.ready) this.net.toHost({ t: 'ready', on: false });
     this.backdrop.stop();
-    await playFinale(this, [...team.filter((q) => q.id === id), ...team.filter((q) => q.id !== id)].map((q) => q.char));
+    // skills are picked in the run, so the lobby replay shows the crew in the classic looks
+    const looks = ['brick', 'sparks', 'doc', 'rook'];
+    await playFinale(this, [...team.filter((q) => q.id === id), ...team.filter((q) => q.id !== id)].map((q, i) => looks[i % looks.length]));
     if (!this.session) {
       this.audio.startMusic('menu');
       this.backdrop.start();
@@ -977,15 +896,12 @@ class App {
     title.textContent = win ? (m.id === 5 ? 'YOU SURVIVED' : 'ESCAPED!') : mode === 'endless' ? `SURVIVED ${snap.wave} ROUNDS` : 'YOU DIED';
     $('#end-text').textContent = win ? m.story.outro + (m.id === 5 ? ' — Thanks for playing DEAD GROUND.' : '') : mode === 'endless' ? `Best on ${m.name}: round ${p.best[m.id]}` : `The horde overran ${m.name} on round ${snap.wave}.`;
     $('#end-stats').innerHTML = `<table><tr><th>Survivor</th><th>Character</th><th>Kills</th><th>Points earned</th><th>Downs</th><th>Revives</th></tr>
-      ${snap.P.map((q) => `<tr><td>${esc(q.n)}</td><td>${CHARACTERS[q.c].name}</td><td>${q.k}</td><td>${q.er}</td><td>${q.dn}</td><td>${q.rvs}</td></tr>`).join('')}</table>`;
+      ${snap.P.map((q) => `<tr><td>${esc(q.n)}</td><td>${charOf(q.c).name}</td><td>${q.k}</td><td>${q.er}</td><td>${q.dn}</td><td>${q.rvs}</td></tr>`).join('')}</table>`;
     $('#end-reward').innerHTML = `+${salvage} Salvage earned (total ${p.salvage})${unlockedNew ? `<br>🔓 Unlocked: ${getMap(m.id + 1).name}` : ''}`;
     const buttons = [];
     const role = session.role;
     if (role === 'client') {
-      buttons.push(['Back to Lobby', () => {
-        this.show('lobby');
-        this.renderLobby();
-      }]);
+      buttons.push(['Back to Lobby', () => this.show('lobby')]);
       buttons.push(['Leave', () => this.leaveLobby()]);
     } else {
       if (win && mode === 'story' && m.id < 5) {
@@ -1002,7 +918,6 @@ class App {
         this.lobbyStart();
       }]);
       buttons.push(['Lobby', () => this.toLobby()]);
-      if (role === 'solo') buttons.push(['Upgrades', () => this.show('chars')]);
       buttons.push(['Main Menu', () => this.leaveLobby()]);
     }
     $('#end-buttons').innerHTML = '';
@@ -1023,10 +938,7 @@ class App {
       this.net.toClients({ t: 'toLobby' });
       this.broadcastLobby();
     } else this.lobby.unlocked = this.profile.unlocked;
-    const me = this.lobby.players.find((q) => q.id === 0);
-    if (me) me.level = this.profile.levels[me.char];
     this.show('lobby');
-    this.renderLobby();
   }
 }
 

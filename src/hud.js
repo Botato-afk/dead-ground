@@ -2,12 +2,21 @@
 import { WEAPONS, weaponStats, RARITY, FORGE2 } from './data/weapons.js';
 import { CHARACTERS } from './data/characters.js';
 import { PERKS, POWERUPS } from './data/zombies.js';
-import { BOONS } from './data/boons.js';
-import { gunIconURL, hex } from './render/sprites.js';
+import { NODES } from './data/web.js';
+import { kindLabel } from './game/webfx.js';
+import { gunIconURL, hex, reviveIcon } from './render/sprites.js';
 import { resolveBinds, keyName } from './keybinds.js';
 
 const $ = (root, sel) => root.querySelector(sel);
+// replay a CSS animation: drop the class, force a reflow, put it back
+const restartAnim = (el, cls) => {
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+};
 const BIGMAP_W = 880, BIGMAP_H = 600; // max full-map canvas size (px)
+// a player's look and name: a plain Survivor until their first level-up picks a skill
+const charOf = (id) => CHARACTERS[id] || CHARACTERS.survivor;
 
 export class Hud {
   constructor(root) {
@@ -21,7 +30,7 @@ export class Hud {
       <div class="team"></div>
       <div class="msg"><div class="msg-main"></div><div class="msg-sub"></div></div>
       <div class="notes"></div>
-      <div class="levelup"><div class="lu-title">Choose an upgrade: press 1, 2 or 3 <span class="lu-more"></span></div><div class="lu-cards"></div></div>
+      <div class="levelup"><div class="lu-title"></div><div class="lu-cards"></div><div class="lu-hint">Esc: save the point for later</div></div>
       <div class="prompt"><div class="prompt-text"></div><div class="prompt-bar"><div></div></div></div>
       <div class="player card">
         <div class="pts-row"><span class="coin">●</span><span class="pts"></span><span class="pts-pop"></span></div>
@@ -54,7 +63,7 @@ export class Hud {
       grenades: q('.grenades'), perks: q('.perks'), wIcon: q('.w-icon'), wRarity: q('.w-rarity'), wName: q('.w-name'),
       mag: q('.mag'), res: q('.res'), wAlt: q('.w-alt'), reload: q('.w-reload'), reloadFill: q('.w-reload .fill'),
       vignette: q('.vignette'), down: q('.down-overlay'), downSub: q('.down-sub'), score: q('.scoreboard'), flash: q('.whiteflash'),
-      crosshair: q('.crosshair'), levelup: q('.levelup'), luCards: q('.lu-cards'), luMore: q('.lu-more'),
+      crosshair: q('.crosshair'), levelup: q('.levelup'), luCards: q('.lu-cards'), luTitle: q('.lu-title'),
       xpLvl: q('.xp-lvl'), xpFill: q('.xp-bar div'), xpBoons: q('.xp-boons'), abKey: q('.ab-key'),
       bigmap: q('.bigmap'), bigmapCv: q('.bigmap-cv'), bigmapTitle: q('.bigmap-title'), bigmapHint: q('.bigmap-hint'),
     };
@@ -69,6 +78,7 @@ export class Hud {
     this.bars = {}; // smoothed progress bars, see bar()
     this.showScore = false;
     this.onPick = null;
+    this.offer = []; // skill-web quick pick: node ids on offer, set by the session each frame
     this.el.luCards.addEventListener('mousedown', (e) => {
       const card = e.target.closest('[data-pick]');
       if (!card) return;
@@ -179,6 +189,7 @@ export class Hud {
     for (const id in binds) this.keys[id] = keyName(binds[id]);
     this.el.abKey.textContent = this.keys.ability;
     this.el.bigmapHint.textContent = `${this.keys.map} or Esc to close`;
+    this.root.querySelector('.lu-hint').textContent = `Esc: save the point for later · ${this.keys.skills}: open the whole web`;
   }
 
   message(main, sub = '', time = 3.5) {
@@ -232,18 +243,14 @@ export class Hud {
           this.message(e.s, '', 2.5);
           break;
         case 'nuke':
-          this.el.flash.classList.remove('on');
-          void this.el.flash.offsetWidth;
-          this.el.flash.classList.add('on');
+          restartAnim(this.el.flash, 'on');
           break;
         case 'note':
           if (e.p === -1 || e.p === localId) this.note(e.s);
           break;
         case 'wave':
           this.message('Round ' + e.w, '', 3);
-          this.el.roundNum.classList.remove('pulse');
-          void this.el.roundNum.offsetWidth;
-          this.el.roundNum.classList.add('pulse');
+          restartAnim(this.el.roundNum, 'pulse');
           break;
         case 'waveEnd':
           this.note('Round ' + e.w + ' survived');
@@ -276,9 +283,7 @@ export class Hud {
       el.msgMain.textContent = m.main;
       el.msgSub.textContent = m.sub;
       this.msgT = this.msgQueue.length > 2 ? 1.5 : m.time;
-      el.msg.classList.remove('show');
-      void el.msg.offsetWidth;
-      el.msg.classList.add('show');
+      restartAnim(el.msg, 'show');
     }
     if (this.msgT <= 0) el.msg.classList.remove('show');
 
@@ -296,7 +301,7 @@ export class Hud {
     if (snap.PW[1] > 0) pw.push(`<div class="pw" style="color:${hex(POWERUPS.double.color)}">×2 Double Points ${Math.ceil(snap.PW[1])}</div>`);
     this.set('pw', el.powerups, pw.join(''), 'innerHTML');
     const team = snap.P.filter((p) => !me || p.id !== me.id)
-      .map((p) => `<div class="mate ${p.s === 1 ? 'down' : p.s === 2 ? 'dead' : ''}"><span class="nm">${esc(p.n)} <small>Lv ${p.rk}</small></span><span class="ch">${CHARACTERS[p.c].name}</span><div class="mhp"><div style="width:${(p.hp / p.mh) * 100}%"></div></div><span class="mp">${p.pts}</span></div>`)
+      .map((p) => `<div class="mate ${p.s === 1 ? 'down' : p.s === 2 ? 'dead' : ''}"><span class="nm">${esc(p.n)} <small>Lv ${p.rk}</small></span><span class="ch">${charOf(p.c).name}</span><div class="mhp"><div style="width:${(p.hp / p.mh) * 100}%"></div></div><span class="mp">${p.pts}</span></div>`)
       .join('');
     this.set('team', el.team, team, 'innerHTML');
 
@@ -312,14 +317,17 @@ export class Hud {
     el.hpFill.style.width = hpf * 100 + '%';
     el.hpFill.classList.toggle('low', hpf < 0.35);
     this.set('hpt', el.hpText, `${Math.max(0, me.hp)} / ${me.mh}${me.sh > 0 ? ' +' + me.sh + ' ⛨' : ''}`);
-    const ch = CHARACTERS[me.c];
-    this.set('abn', el.abName, `${ch.ability} · Lv ${me.l}`);
-    const ready = me.c === 'brick' ? me.ch > 0 : me.cd <= 0;
+    const ch = charOf(me.c);
+    this.set('abn', el.abName, ch.ability);
+    // every skill uses charges; a recharge can be running while charges are left to spend
+    const ready = !!me.sk && me.ch > 0;
     el.ability.classList.toggle('ready', ready);
     el.ability.style.setProperty('--ab-color', hex(ch.color));
-    el.abCd.style.height = (me.cd > 0 ? me.cd / me.cdm : 0) * 100 + '%';
-    this.set('abs', el.abState, ready ? `Ready — ${this.keys.ability} / Right-click` : 'Recharging ' + Math.ceil(me.cd) + 's');
-    this.set('abc', el.abCharges, me.c === 'brick' ? `${me.ch}/${me.chm}` : '');
+    el.abCd.style.height = (me.sk && me.ch < me.chm && me.cd > 0 ? me.cd / me.cdm : me.sk ? 0 : 1) * 100 + '%';
+    const abState = !me.sk ? 'Level up to choose a skill' : ready ? `Ready — ${this.keys.ability} / Right-click` : 'Recharging ' + Math.ceil(me.cd) + 's';
+    this.set('abs', el.abState, abState);
+    // Conductor's loaded shots show beside the charges
+    this.set('abc', el.abCharges, (me.chm > 1 ? `${me.ch}/${me.chm}` : '') + (me.cs ? ` ⚡${me.cs}` : ''));
     this.set('gren', el.grenades, '<span class="gico"></span>'.repeat(me.g) || '<span class="none">no grenades</span>', 'innerHTML');
     this.set('perks', el.perks, me.pk.map((k) => `<span class="perk" style="background:${hex(PERKS[k].color)}">${PERKS[k].name}</span>`).join(''), 'innerHTML');
     // weapon
@@ -344,25 +352,30 @@ export class Hud {
     // XP
     this.set('xpl', el.xpLvl, 'Lv ' + me.rk);
     el.xpFill.style.width = Math.min(100, (me.xp / me.xpn) * 100) + '%';
-    const boonHtml = Object.entries(me.bo || {}).map(([id, n]) => `<span class="boon" style="--c:${BOONS[id].color}" title="${BOONS[id].name}: ${BOONS[id].desc}">${BOONS[id].icon}${n > 1 ? '<b>' + n + '</b>' : ''}</span>`).join('');
-    this.set('boons', el.xpBoons, boonHtml, 'innerHTML');
-    // level-up cards
-    const showLu = !!me.chs && me.s !== 2;
-    el.levelup.classList.toggle('show', showLu);
-    if (showLu) {
-      this.set('lum', el.luMore, me.nch > 1 ? `(+${me.nch - 1} more)` : '');
-      // rebuild the cards only when the offer (or a level on it) changes, not every frame
-      const have = (id) => (me.bo && me.bo[id]) || 0;
-      const key = me.chs.map((id) => id + have(id)).join(',');
+    this.set('wpts', el.xpBoons, me.wp > 0 ? `<span class="wpts">${me.wp} skill point${me.wp > 1 ? 's' : ''}</span>` : '', 'innerHTML');
+    // skill-web quick pick (the session decides what is on offer; see game/webfx.js)
+    const offer = this.offer || [];
+    el.levelup.classList.toggle('show', offer.length > 0);
+    if (offer.length) {
+      // rebuild the cards only when the offer changes, not every frame
+      const key = offer.join(',') + ':' + me.wp;
       if (key !== this.luKey) {
         this.luKey = key;
-        el.luCards.innerHTML = me.chs.map((id, i) => {
-          const b = BOONS[id];
-          const lvl = b.max > 1 ? ` <span>· level ${have(id) + 1} of ${b.max}</span>` : '';
-          return `<div class="lu-card" data-pick="${i + 1}" style="--c:${b.color}"><div class="lu-key">${i + 1}</div><div class="lu-name">${b.icon} ${b.name}${lvl}</div><div class="lu-desc">${b.desc}</div></div>`;
+        const roots = !me.sk;
+        el.levelup.classList.toggle('roots', roots);
+        const last = offer.length > 1 ? `1–${offer.length}` : '1';
+        el.luTitle.textContent = roots ? `Choose your starting skill: press ${last}` : `Spend a skill point: press ${last}` + (me.wp > 1 ? ` (${me.wp} to spend)` : '');
+        el.luCards.innerHTML = offer.map((id, i) => {
+          const n = NODES.get(id);
+          const c = charOf(n.skill || me.sk);
+          // a root card names the person and the skill; drop its "Look:" note, the card has colour
+          const name = n.kind === 'R' ? `${c.name} <span>· ${n.name}</span>` : `${esc(n.name)} <span>· ${kindLabel(n)}</span>`;
+          const desc = n.kind === 'R' ? n.desc.replace(/\s*Look:.*$/, '') : n.desc;
+          const col = n.kind === 'M' && !n.cond ? '#a39a8f' : hex(c.color);
+          return `<div class="lu-card" data-pick="${i + 1}" style="--c:${col}"><div class="lu-key">${i + 1}</div><div class="lu-name">${name}</div><div class="lu-desc">${esc(desc)}</div></div>`;
         }).join('');
       }
-    }
+    } else this.luKey = '';
     // prompt
     const showPrompt = !!me.pr && me.s === 0;
     el.prompt.classList.toggle('show', showPrompt);
@@ -386,7 +399,7 @@ export class Hud {
     el.down.querySelector('.down-title').textContent = me.s === 2 ? 'YOU DIED' : 'YOU ARE DOWN';
     el.score.classList.toggle('show', this.showScore);
     if (this.showScore) {
-      const rows = snap.P.map((p) => `<tr><td>${esc(p.n)}</td><td>${CHARACTERS[p.c].name}</td><td>${p.rk}</td><td>${p.pts}</td><td>${p.k}</td><td>${p.dn}</td><td>${p.rvs}</td></tr>`).join('');
+      const rows = snap.P.map((p) => `<tr><td>${esc(p.n)}</td><td>${charOf(p.c).name}</td><td>${p.rk}</td><td>${p.pts}</td><td>${p.k}</td><td>${p.dn}</td><td>${p.rvs}</td></tr>`).join('');
       this.set('sb', el.score, `<table><tr><th>Survivor</th><th>Character</th><th>Level</th><th>Points</th><th>Kills</th><th>Downs</th><th>Revives</th></tr>${rows}</table>`, 'innerHTML');
     }
     // the maps do not need 60 updates a second: minimap every 2nd frame, big map every 3rd while open
@@ -475,6 +488,12 @@ export class Hud {
         px = size / 2 + (dx / d) * maxR;
         pz = size / 2 + (dz / d) * maxR;
       }
+      if (m[2] === 4 && !edge) {
+        // pulsing ring with a cross
+        reviveIcon(g, px, pz, blink, 7, 10, 3, 3, 10, 2);
+        continue;
+      }
+      let icon = null;
       g.fillStyle = m[2] === 4 ? (blink ? '#ff2a1a' : '#ffffff') : m[2] === 2 ? '#ff4a3a' : m[2] === 3 ? '#6ac8ff' : '#ffd65a';
       g.strokeStyle = '#2a1e1a';
       g.lineWidth = 2;
@@ -485,35 +504,12 @@ export class Hud {
         g.moveTo(px + Math.cos(a) * 7, pz + Math.sin(a) * 7);
         g.lineTo(px + Math.cos(a + 2.2) * 5, pz + Math.sin(a + 2.2) * 5);
         g.lineTo(px + Math.cos(a - 2.2) * 5, pz + Math.sin(a - 2.2) * 5);
-        g.closePath();
-        g.stroke();
-        g.fill();
-        g.beginPath();
-        g.arc(ix, iz, blink ? 8 : 6, 0, Math.PI * 2);
-        g.lineWidth = 3;
-        g.strokeStyle = '#ff2a1a';
-        g.stroke();
-        g.beginPath();
-        g.rect(ix - 1.5, iz - 4, 3, 8);
-        g.rect(ix - 4, iz - 1.5, 8, 3);
-        g.strokeStyle = '#2a1e1a';
-        g.lineWidth = 2;
+        icon = [ix, iz];
       } else if (edge) {
         const a = Math.atan2(dz, dx);
         g.moveTo(px + Math.cos(a) * 8, pz + Math.sin(a) * 8);
         g.lineTo(px + Math.cos(a + 2.4) * 7, pz + Math.sin(a + 2.4) * 7);
         g.lineTo(px + Math.cos(a - 2.4) * 7, pz + Math.sin(a - 2.4) * 7);
-      } else if (m[2] === 4) {
-        // pulsing ring with a cross
-        g.arc(px, pz, blink ? 10 : 7, 0, Math.PI * 2);
-        g.lineWidth = 3;
-        g.strokeStyle = '#ff2a1a';
-        g.stroke();
-        g.beginPath();
-        g.rect(px - 1.5, pz - 5, 3, 10);
-        g.rect(px - 5, pz - 1.5, 10, 3);
-        g.strokeStyle = '#2a1e1a';
-        g.lineWidth = 2;
       } else {
         for (let i = 0; i < 10; i++) {
           const r = i % 2 ? 3 : 7;
@@ -524,6 +520,7 @@ export class Hud {
       g.closePath();
       g.stroke();
       g.fill();
+      if (icon) reviveIcon(g, icon[0], icon[1], blink, 6, 8, 3, 3, 8, 2);
     }
   }
 }

@@ -1,6 +1,6 @@
 // Automated smoke test, only runs when Electron is launched with --smoke.
 // Plays every map briefly with a bot, takes screenshots, and exercises networking.
-import { Game } from './game/sim.js';
+import { Game, autoAllocate, WEB } from './game/sim.js';
 import { MAPS } from './data/maps.js';
 import { Net, PROTOCOL } from './net.js';
 import { resolveBinds } from './keybinds.js';
@@ -8,19 +8,11 @@ import { Input } from './input.js';
 import { GFX } from './gfx.js';
 import { defaultProfile } from './profile.js';
 import { hasVulgar, checkReport, sendReport, reportPayload } from './bugreport.js';
-
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+import { wait, shot, checker, nearestZombie } from './harness/util.mjs';
 
 function botInput(game, pid, t) {
   const p = game.players.find((q) => q.id === pid);
-  let best = null, bd = Infinity;
-  for (const z of game.zombies) {
-    const d = Math.hypot(z.x - p.x, z.z - p.z);
-    if (d < bd) {
-      bd = d;
-      best = z;
-    }
-  }
+  const [best, bd] = nearestZombie(game, p);
   const acts = {};
   if (Math.random() < 0.004) acts.ability = true;
   if (Math.random() < 0.003) acts.grenade = true;
@@ -39,11 +31,7 @@ export async function runSmoke(app) {
     origErr(...a);
   };
   app.reportError = (e) => report.errors.push(String((e && (e.stack || e.message)) || e));
-  const shot = (n) => window.native.smokeShot(n);
-  const check = (name, cond) => {
-    report.checks[name] = !!cond;
-    if (!cond) report.ok = false;
-  };
+  const check = checker(report);
   try {
     app.profile.unlocked = 5;
     await wait(600);
@@ -51,9 +39,6 @@ export async function runSmoke(app) {
     app.go('solo');
     await wait(300);
     await shot('01-lobby');
-    app.show('chars');
-    await wait(200);
-    await shot('02-upgrades');
     // fullscreen setting round trip (smoke runs never save the profile)
     await app.setFullscreen(true);
     await wait(500);
@@ -212,8 +197,6 @@ export async function runSmoke(app) {
       app.openLobby('solo');
       app.lobby.unlocked = 5;
       app.lobby.mapId = m.id;
-      app.lobby.players[0].char = chars[m.id - 1];
-      app.lobby.players[0].level = 3;
       app.lobbyStart();
       await wait(400);
       if (m.id === 1) await shot('03-intro');
@@ -226,14 +209,46 @@ export async function runSmoke(app) {
       p.cur = 1;
       p.points = 20000;
       let frames = 0;
-      let autoPick = true;
+      // the bot takes this map's skill at its first level-up, then card 1 every level
+      let autoPick = m.id !== 1; // map 1 checks the starting-skill cards first
       const t0 = performance.now();
       s.input.sample = () => {
         frames++;
         p.hp = p.maxHp;
-        if (autoPick && p.choices.length) g.pickBoon(p, 0);
+        if (autoPick && p.webPts > 0) autoAllocate(g, p, chars[m.id - 1]);
         return botInput(g, 0, (performance.now() - t0) / 1000);
       };
+      if (m.id === 1) {
+        // first level-up: the six starting skills, and the world waits while you choose
+        p.webPts = 1;
+        await wait(400);
+        const t1 = g.time;
+        await shot('03b-starting-skill-pick');
+        await wait(300);
+        check('starting-skill-cards', s.offer.length === 6 && s.offer.every((id) => WEB.NODES.get(id).root));
+        check('starting-skill-pauses-solo', g.time === t1);
+        // K before the pick: the web shows only the hub and the six starting skills, and Esc
+        // closes it back to the cards
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: s.input.binds.skills }));
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: s.input.binds.skills }));
+        await wait(300);
+        const shown0 = [...document.querySelectorAll('.webview .n:not(.gone)')].map((e) => e.dataset.id);
+        check('web-before-pick-shows-roots', s.web.open && shown0.length === 7 && shown0.every((id) => id === 'hub' || WEB.NODES.get(id).root) && s.hud.offer.length === 0);
+        await shot('03c-web-before-pick');
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape' }));
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape' }));
+        await wait(300);
+        check('web-esc-closes-first', !s.web.open && s.offer.length === 6 && !s.paused);
+        const digit = 1 + s.offer.indexOf(WEB.ROOT_ID[chars[0]]);
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit' + digit }));
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Digit' + digit }));
+        await wait(300);
+        check('starting-skill-taken', p.skill === chars[0] && p.char === chars[0] && s.offer.length === 0);
+        autoPick = true;
+      }
+      // a few levels' worth, so every map shows a little of its skill's web (map 1 keeps its
+      // starting skill bare: its card checks below need Brick's first three minors still open)
+      if (m.id !== 1) p.webPts += 4;
       await wait(7000);
       report.fps[m.id] = Math.round((frames / (performance.now() - t0)) * 1000);
       await shot(`map${m.id}`);
@@ -312,12 +327,62 @@ export async function runSmoke(app) {
         press('keyup', keys.up);
         press('keyup', keys.left);
         s.input.sample = bot;
-        // level-up cards
+        // skill-point cards: they pause solo, 1 takes a card, Esc saves the point for later
         autoPick = false;
-        p.choices.push(g.rollChoices(p)); // as if bought from the Upgrade Machine
+        p.webPts = 2;
         await wait(500);
-        await shot('map1-upgrade-pick');
-        check('upgrade-pick-pauses-solo', p.choices.length > 0);
+        await shot('map1-skill-point-pick');
+        const tPick = g.time, offered = s.offer.slice();
+        await wait(200);
+        check('skill-point-cards', offered.length > 0 && offered.length <= 3);
+        check('skill-point-pauses-solo', g.time === tPick);
+        press('keydown', 'Digit1');
+        press('keyup', 'Digit1');
+        await wait(300);
+        check('skill-point-taken', p.web.has(offered[0]) && p.webPts === 1);
+        press('keydown', 'Escape');
+        press('keyup', 'Escape');
+        await wait(300);
+        check('esc-saves-the-point', p.webPts === 1 && s.offer.length === 0 && !s.paused && !document.getElementById('overlay-pause').classList.contains('show') && g.time > tPick);
+        // the skill web (K): your sector and its two borders only, pauses solo, click a glowing
+        // node to take it; an unbuilt node says so and can't be taken
+        autoPick = false;
+        press('keydown', keys.skills);
+        press('keyup', keys.skills);
+        await wait(400);
+        const tWeb = g.time;
+        const si = WEB.SECTOR_INDEX[p.skill];
+        const want = [...WEB.NODES.values()].filter((n) => n.kind === 'H' || WEB.inReach(n, si)).length;
+        const shown = [...document.querySelectorAll('.webview .n:not(.gone)')];
+        check('web-shows-own-sector', s.web.open && shown.length === want && shown.every((e) => e.dataset.id === 'hub' || WEB.inReach(WEB.NODES.get(e.dataset.id), si)));
+        await shot('map1-skill-web');
+        await wait(200);
+        check('web-pauses-solo', g.time === tWeb);
+        const unbuilt = document.querySelector('.webview .n.unbuilt:not(.gone)');
+        if (unbuilt) {
+          unbuilt.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+          unbuilt.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          await wait(200);
+          check('web-unbuilt-locked', !p.web.has(unbuilt.dataset.id) && p.webPts === 1 && /Not built yet/.test(document.querySelector('.wv-status').textContent));
+          await shot('map1-skill-web-unbuilt');
+        } else {
+          // the whole sector is built (Brick's is): then nothing on show may be unbuilt
+          check('web-unbuilt-locked', shown.every((e) => WEB.isBuilt(WEB.NODES.get(e.dataset.id))));
+        }
+        const reach = document.querySelector('.webview .n.reach:not(.gone)');
+        const rid = reach && reach.dataset.id;
+        // a real mouse click on the node's centre (a synthetic click event would skip the pointer
+        // events the web view drags with, and once hid a bug where real clicks did nothing)
+        if (reach) {
+          const r = reach.getBoundingClientRect();
+          await window.native.smokeClick(r.left + r.width / 2, r.top + r.height / 2);
+        }
+        await wait(400);
+        check('web-click-takes', !!rid && p.web.has(rid) && p.webPts === 0 && document.querySelector(`.webview .n[data-id="${rid}"]`).classList.contains('on'));
+        press('keydown', 'Escape');
+        press('keyup', 'Escape');
+        await wait(300);
+        check('web-esc-closes', !s.web.open && !s.paused && g.time > tWeb);
         autoPick = true;
         await wait(300);
         // walk up to a container and search it
@@ -379,7 +444,6 @@ export async function runSmoke(app) {
         await shot('04-end');
         check('end-screen', app.screen === 'end');
         check('unlock-saved', app.profile.completed.includes(1));
-        void b;
       } else {
         app.endSession();
       }
@@ -395,20 +459,17 @@ export async function runSmoke(app) {
     const ws = new WebSocket('ws://127.0.0.1:27016');
     ws.onmessage = (e) => msgs.push(JSON.parse(e.data));
     await new Promise((r) => (ws.onopen = r));
-    ws.send(JSON.stringify({ t: 'hello', role: 'client', d: { name: 'NetBot', char: 'doc', level: 2, v: PROTOCOL } }));
+    ws.send(JSON.stringify({ t: 'hello', role: 'client', d: { name: 'NetBot', v: PROTOCOL } }));
     await wait(400);
     check('client-welcomed', msgs.some((m) => m.t === 'welcome'));
     check('lobby-broadcast', msgs.some((m) => m.t === 'h' && m.d.t === 'lobby' && m.d.players.length === 2));
-    ws.send(JSON.stringify({ d: { t: 'char', char: 'volt', level: 3 } }));
-    await wait(300);
-    check('char-change', app.lobby.players[1] && app.lobby.players[1].char === 'volt');
     // a second guest joins with the game code over WebRTC (needs internet for signaling)
     const guestMsgs = [];
     let guest = null;
     if (app.lobby.code) {
       guest = new Net();
       try {
-        await guest.joinCode(app.lobby.code, { name: 'CodeBot', char: 'rook', level: 1, v: PROTOCOL });
+        await guest.joinCode(app.lobby.code, { name: 'CodeBot', v: PROTOCOL });
         guest.handler = (m) => guestMsgs.push(m);
         await wait(600);
         check('code-join', app.lobby.players.some((q) => q.name === 'CodeBot'));
@@ -471,9 +532,8 @@ export async function runSmoke(app) {
     ws.send(JSON.stringify({ d: { t: 'ready', on: true } }));
     await wait(300);
     app.selectMap(app.lobby.mapId);
-    ws.send(JSON.stringify({ d: { t: 'char', char: 'volt', level: 4 } }));
     await wait(300);
-    check('ready-kept-same-pick', !app.notReady.some((q) => q.name === 'NetBot'));
+    check('ready-kept-same-map', !app.notReady.some((q) => q.name === 'NetBot'));
     ws.close();
     await wait(200);
     check('leave-handled', app.lobby.players.length === 1);
@@ -481,8 +541,8 @@ export async function runSmoke(app) {
 
     // ---------------- client session against an in-page fake host
     const players = [
-      { id: 0, name: 'HostBot', char: 'sparks', level: 3 },
-      { id: 7, name: 'Me', char: 'rook', level: 2 },
+      { id: 0, name: 'HostBot', skill: 'sparks' },
+      { id: 7, name: 'Me', skill: 'rook', points: 1 },
     ];
     const hostGame = new Game({ mapId: 4, mode: 'story', seed: 77, players });
     hostGame.waveT = 0.2;
@@ -526,6 +586,8 @@ export async function runSmoke(app) {
     clearInterval(tick);
     await shot('07-client-view');
     check('client-predicted-move', cs.pred && Math.abs(cs.pred.x - sx) > 2);
+    // a joined player's skill and points come through the snapshot, and the quick pick shows
+    check('client-sees-own-skill', cs.snap.P.find((q) => q.id === 7).sk === 'rook' && cs.offer.length > 0);
     check('host-sees-client-move', Math.abs(me0.x - sx) > 2);
     app.endSession();
     app.show('main');
@@ -555,17 +617,13 @@ export async function runCrashTest(app, live) {
     stage = JSON.parse(localStorage.getItem(KEY));
   } catch {}
   const report = stage ? stage.report : { ok: true, live: !!live, checks: {} };
-  const check = (k, v) => {
-    report.checks[k] = !!v;
-    if (!v) report.ok = false;
-  };
+  const check = checker(report);
   const popup = () => document.getElementById('overlay-error').classList.contains('show');
   const note = () => document.getElementById('error-logged').textContent;
   const close = () => {
     document.getElementById('overlay-error').classList.remove('show');
     app.errors.length = 0; // the popup only shows the first few errors of a session
   };
-  const shot = (n) => window.native.smokeShot(n);
   const settled = async () => {
     for (let i = 0; i < 100 && /Logging/.test(note()); i++) await wait(200);
   };

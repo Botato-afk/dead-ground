@@ -9,7 +9,9 @@
 //   boss    the battle music every boss fight shares: driving strings, taiko, brass stabs,
 //           choir and an alarm line, in a dark phrygian key
 // Map songs have two levels: 0 explore (melodic layers only), 1 combat (+ bass and drums).
-const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+import { mulberry32 as rng } from './game/rng.js';
+import { mtof, osc, env, rampTo, fadeOut, vibrato, pitchDrum, noiseBurst } from './synth.js';
+
 const SCALES = {
   major: [0, 2, 4, 5, 7, 9, 11],
   minor: [0, 2, 3, 5, 7, 8, 10],
@@ -37,17 +39,6 @@ const RHYTHMS = [
 ];
 // battle ostinato: semitones over the bar's root, one per 16th (12 = octave, 6 = the tritone)
 const OSTINATO = [0, 0, 12, 0, 0, 0, 1, 0, 0, 0, 12, 0, 0, 7, 6, 0];
-
-function rng(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 export class Music {
   constructor(audio, song) {
@@ -100,14 +91,7 @@ export class Music {
 
   stop() {
     clearInterval(this.timer);
-    const t = this.ctx.currentTime;
-    this.out.gain.cancelScheduledValues(t);
-    this.out.gain.setValueAtTime(this.out.gain.value, t);
-    this.out.gain.linearRampToValueAtTime(0, t + 1.2);
-    setTimeout(() => {
-      this.out.disconnect();
-      for (const n of this.nodes) n.disconnect();
-    }, 1500);
+    fadeOut(this.ctx, this.out, 1.2, 1500, this.nodes);
   }
 
   setIntensity(level) {
@@ -116,12 +100,7 @@ export class Music {
     this.intensity = level;
     const t = this.ctx.currentTime;
     const target = { bass: level >= 1 ? 0.9 : 0, drum: level >= 1 ? 0.8 : 0, arp: level >= 1 ? 0.55 : 0.7 };
-    for (const [k, v] of Object.entries(target)) {
-      const g = this.bus[k].gain;
-      g.cancelScheduledValues(t);
-      g.setValueAtTime(g.value, t);
-      g.linearRampToValueAtTime(v, t + (v > g.value ? 2.5 : 4));
-    }
+    for (const [k, v] of Object.entries(target)) rampTo(this.bus[k].gain, v, t, 2.5, 4);
   }
 
   // scale degree (can be negative / above 7) -> midi note
@@ -191,23 +170,6 @@ export class Music {
   }
 
   // ---------------------------------------------------------------- instruments
-  env(g, t, a, peak, d) {
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(peak, t + a);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + a + d);
-  }
-
-  osc(type, f, t, end, dest, detune = 0) {
-    const o = this.ctx.createOscillator();
-    o.type = type;
-    o.frequency.value = f;
-    o.detune.value = detune;
-    o.connect(dest);
-    o.start(t);
-    o.stop(end);
-    return o;
-  }
-
   filter(type, freq, q = 1) {
     const f = this.ctx.createBiquadFilter();
     f.type = type;
@@ -224,17 +186,6 @@ export class Music {
     g.gain.linearRampToValueAtTime(0.0001, t + dur);
   }
 
-  vibrato(o, t, dur, rate, depth, delay = 0.3) {
-    const lfo = this.ctx.createOscillator();
-    lfo.frequency.value = rate;
-    const lg = this.ctx.createGain();
-    lg.gain.setValueAtTime(0, t);
-    lg.gain.linearRampToValueAtTime(depth, t + delay);
-    lfo.connect(lg).connect(o.frequency);
-    lfo.start(t);
-    lfo.stop(t + dur + 0.2);
-  }
-
   pad(t, f, dur, bright) {
     const ctx = this.ctx;
     const lp = this.filter('lowpass', bright ? 1600 : 900);
@@ -244,8 +195,8 @@ export class Music {
     g.gain.setValueAtTime(0.035, t + dur * 0.8);
     g.gain.linearRampToValueAtTime(0.0001, t + dur + 0.4);
     lp.connect(g).connect(this.bus.pad);
-    this.osc('triangle', f, t, t + dur + 0.5, lp, -5);
-    this.osc(bright ? 'sawtooth' : 'sine', f, t, t + dur + 0.5, lp, 6);
+    osc(this.ctx, 'triangle', f, t, t + dur + 0.5, lp, -5);
+    osc(this.ctx, bright ? 'sawtooth' : 'sine', f, t, t + dur + 0.5, lp, 6);
   }
 
   pluck(t, f, vol) {
@@ -253,20 +204,20 @@ export class Music {
     lp.frequency.setValueAtTime(3200, t);
     lp.frequency.exponentialRampToValueAtTime(600, t + 0.3);
     const g = this.ctx.createGain();
-    this.env(g, t, 0.004, vol, 0.45);
+    env(g, t, 0.004, vol, 0.45, 'lin');
     lp.connect(g).connect(this.bus.arp);
-    this.osc('triangle', f, t, t + 0.5, lp);
-    this.osc('sine', f * 2, t, t + 0.3, lp);
+    osc(this.ctx, 'triangle', f, t, t + 0.5, lp);
+    osc(this.ctx, 'sine', f * 2, t, t + 0.3, lp);
   }
 
   // bright, quick-decaying twang
   banjo(t, f, vol) {
     const bp = this.filter('bandpass', 2400, 0.8);
     const g = this.ctx.createGain();
-    this.env(g, t, 0.002, vol, 0.2);
+    env(g, t, 0.002, vol, 0.2, 'lin');
     bp.connect(g).connect(this.bus.arp);
-    this.osc('sawtooth', f, t, t + 0.25, bp);
-    this.osc('triangle', f * 2, t, t + 0.15, bp);
+    osc(this.ctx, 'sawtooth', f, t, t + 0.25, bp);
+    osc(this.ctx, 'triangle', f * 2, t, t + 0.15, bp);
   }
 
   flute(t, f, dur, vol, rate = 5.2) {
@@ -276,19 +227,19 @@ export class Music {
     g.gain.setValueAtTime(vol * 0.85, t + Math.max(0.07, dur - 0.05));
     g.gain.linearRampToValueAtTime(0.0001, t + dur + 0.12);
     g.connect(this.bus.mel);
-    const o = this.osc('sine', f, t, t + dur + 0.2, g);
-    this.vibrato(o, t, dur, rate, f * 0.006, 0.35);
+    const o = osc(this.ctx, 'sine', f, t, t + dur + 0.2, g);
+    vibrato(this.ctx, o.frequency, t, dur, rate, f * 0.006, 0.35);
     const h = this.ctx.createGain();
     h.gain.value = 0.18;
     h.connect(g);
-    this.osc('triangle', f * 2, t, t + dur + 0.2, h);
+    osc(this.ctx, 'triangle', f * 2, t, t + dur + 0.2, h);
   }
 
   // electric piano: a sine with a bell partial, decaying, with a slow tremolo
   epiano(t, f, dur, vol) {
     const ctx = this.ctx;
     const g = ctx.createGain();
-    this.env(g, t, 0.005, vol, Math.min(1.6, dur));
+    env(g, t, 0.005, vol, Math.min(1.6, dur), 'lin');
     const trem = ctx.createGain();
     trem.gain.value = 0.8;
     const lfo = ctx.createOscillator();
@@ -299,12 +250,12 @@ export class Music {
     lfo.start(t);
     lfo.stop(t + dur + 0.1);
     g.connect(trem).connect(this.bus.pad);
-    this.osc('sine', f, t, t + dur + 0.1, g);
+    osc(this.ctx, 'sine', f, t, t + dur + 0.1, g);
     const b = ctx.createGain();
     b.gain.setValueAtTime(0.25, t);
     b.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
     b.connect(g);
-    this.osc('sine', f * 4, t, t + 0.45, b);
+    osc(this.ctx, 'sine', f * 4, t, t + 0.45, b);
   }
 
   // muted trumpet: a nasal square through a narrow band
@@ -313,8 +264,8 @@ export class Music {
     const g = this.ctx.createGain();
     this.hold(g, t, 0.04, vol, dur, 0.08);
     bp.connect(g).connect(this.bus.mel);
-    const o = this.osc('square', f, t, t + dur + 0.05, bp);
-    this.vibrato(o, t, dur, 5, f * 0.008, 0.25);
+    const o = osc(this.ctx, 'square', f, t, t + dur + 0.05, bp);
+    vibrato(this.ctx, o.frequency, t, dur, 5, f * 0.008, 0.25);
   }
 
   // short bowed strings (ostinatos)
@@ -323,8 +274,8 @@ export class Music {
     const g = this.ctx.createGain();
     this.hold(g, t, 0.01, vol, dur, dur * 0.4);
     lp.connect(g).connect(this.bus.arp);
-    this.osc('sawtooth', f, t, t + dur + 0.05, lp, -6);
-    this.osc('sawtooth', f, t, t + dur + 0.05, lp, 6);
+    osc(this.ctx, 'sawtooth', f, t, t + dur + 0.05, lp, -6);
+    osc(this.ctx, 'sawtooth', f, t, t + dur + 0.05, lp, 6);
   }
 
   // horn: soft brass that opens up as it sounds
@@ -336,31 +287,31 @@ export class Music {
     const g = this.ctx.createGain();
     this.hold(g, t, 0.05, vol, dur, 0.12);
     lp.connect(g).connect(dest);
-    this.osc('sawtooth', f, t, t + dur + 0.05, lp, -6);
-    this.osc('sawtooth', f, t, t + dur + 0.05, lp, 6);
+    osc(this.ctx, 'sawtooth', f, t, t + dur + 0.05, lp, -6);
+    osc(this.ctx, 'sawtooth', f, t, t + dur + 0.05, lp, 6);
   }
 
   // glass bell: inharmonic partials with a long decay
   bell(t, f, vol) {
     const g = this.ctx.createGain();
-    this.env(g, t, 0.003, vol, 2.4);
+    env(g, t, 0.003, vol, 2.4, 'lin');
     g.connect(this.bus.arp);
-    this.osc('sine', f, t, t + 2.5, g);
+    osc(this.ctx, 'sine', f, t, t + 2.5, g);
     const p = this.ctx.createGain();
     p.gain.setValueAtTime(0.35, t);
     p.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
     p.connect(g);
-    this.osc('sine', f * 2.76, t, t + 1, p);
+    osc(this.ctx, 'sine', f * 2.76, t, t + 1, p);
   }
 
   // detuned synth through a resonant filter that sweeps with the bar
   synth(t, f, vol, cutoff) {
     const lp = this.filter('lowpass', cutoff, 7);
     const g = this.ctx.createGain();
-    this.env(g, t, 0.003, vol, 0.14);
+    env(g, t, 0.003, vol, 0.14, 'lin');
     lp.connect(g).connect(this.bus.arp);
-    this.osc('sawtooth', f, t, t + 0.2, lp, -8);
-    this.osc('sawtooth', f, t, t + 0.2, lp, 8);
+    osc(this.ctx, 'sawtooth', f, t, t + 0.2, lp, -8);
+    osc(this.ctx, 'sawtooth', f, t, t + 0.2, lp, 8);
   }
 
   // choir "aah": stacked saws through two vowel formants
@@ -372,7 +323,7 @@ export class Music {
     for (const [fr, q] of [[720, 6], [1150, 8]]) {
       const bp = this.filter('bandpass', fr, q);
       bp.connect(g);
-      for (const det of [-9, 0, 9]) this.osc('sawtooth', f, t, t + dur + 0.05, bp, det);
+      for (const det of [-9, 0, 9]) osc(this.ctx, 'sawtooth', f, t, t + dur + 0.05, bp, det);
     }
   }
 
@@ -380,44 +331,31 @@ export class Music {
     if (!this.bassOn) return;
     const lp = this.filter('lowpass', 500);
     const g = this.ctx.createGain();
-    this.env(g, t, 0.01, vol, dur);
+    env(g, t, 0.01, vol, dur, 'lin');
     lp.connect(g).connect(this.bus.bass);
-    this.osc(type, f, t, t + dur + 0.1, lp);
-    this.osc('sine', f / 2, t, t + dur + 0.1, lp);
+    osc(this.ctx, type, f, t, t + dur + 0.1, lp);
+    osc(this.ctx, 'sine', f / 2, t, t + dur + 0.1, lp);
   }
 
   kick(t, dest = this.bus.drum, vol = 0.5) {
     if (dest === this.bus.drum && !this.drumsOn) return;
-    const o = this.ctx.createOscillator();
-    o.frequency.setValueAtTime(130, t);
-    o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
-    const g = this.ctx.createGain();
-    this.env(g, t, 0.002, vol, 0.22);
-    o.connect(g).connect(dest);
-    o.start(t);
-    o.stop(t + 0.3);
+    pitchDrum(this.ctx, dest, t, { f0: 130, f1: 42, glide: 0.14, attack: 0.002, peak: vol, decay: 0.22, len: 0.3 });
   }
 
   noise(t, dur, type, freq, vol, dest, q = 1) {
     if (dest === this.bus.drum && !this.drumsOn) return;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.audio.noise;
-    src.loop = dur > 1.5;
-    const f = this.filter(type, freq, q);
-    const g = this.ctx.createGain();
-    this.env(g, t, Math.min(0.3, dur * 0.3) * (dur > 1.5 ? 1 : 0.01), vol, dur);
-    src.connect(f).connect(g).connect(dest);
-    src.start(t, Math.random());
-    src.stop(t + dur + 0.05);
+    // long washes loop and swell in; hits are near-instant
+    const attack = Math.min(0.3, dur * 0.3) * (dur > 1.5 ? 1 : 0.01);
+    noiseBurst(this.ctx, this.audio.noise, dest, t, { dur, peak: vol, type, freq, q, curve: 'lin', attack, offset: 1, loop: dur > 1.5 });
   }
 
   snare(t, vol = 0.22) {
     if (!this.drumsOn) return;
     this.noise(t, 0.16, 'bandpass', 1800, vol, this.bus.drum);
     const g = this.ctx.createGain();
-    this.env(g, t, 0.002, vol * 0.55, 0.08);
+    env(g, t, 0.002, vol * 0.55, 0.08, 'lin');
     g.connect(this.bus.drum);
-    this.osc('triangle', 190, t, t + 0.12, g);
+    osc(this.ctx, 'triangle', 190, t, t + 0.12, g);
   }
 
   hat(t, vol) {
@@ -426,14 +364,7 @@ export class Music {
 
   tom(t, f, dest = this.bus.drum, vol = 0.25) {
     if (dest === this.bus.drum && !this.drumsOn) return;
-    const o = this.ctx.createOscillator();
-    o.frequency.setValueAtTime(f, t);
-    o.frequency.exponentialRampToValueAtTime(f * 0.6, t + 0.2);
-    const g = this.ctx.createGain();
-    this.env(g, t, 0.003, vol, 0.22);
-    o.connect(g).connect(dest);
-    o.start(t);
-    o.stop(t + 0.3);
+    pitchDrum(this.ctx, dest, t, { f0: f, f1: f * 0.6, glide: 0.2, attack: 0.003, peak: vol, decay: 0.22, len: 0.3 });
   }
 
   // big low drum with a slap on top
@@ -451,21 +382,14 @@ export class Music {
     if (!this.drumsOn) return;
     this.noise(t, 0.18, 'bandpass', 2900, vol, this.bus.drum, 14);
     const g = this.ctx.createGain();
-    this.env(g, t, 0.001, vol * 0.3, 0.06);
+    env(g, t, 0.001, vol * 0.3, 0.06, 'lin');
     g.connect(this.bus.drum);
-    this.osc('square', 1730, t, t + 0.08, g);
+    osc(this.ctx, 'square', 1730, t, t + 0.08, g);
   }
 
   // the moment a boss arrives: a low boom, a dissonant brass cluster and a crash
   sting(t) {
-    const o = this.ctx.createOscillator();
-    o.frequency.setValueAtTime(70, t);
-    o.frequency.exponentialRampToValueAtTime(28, t + 1.4);
-    const g = this.ctx.createGain();
-    this.env(g, t, 0.005, 0.7, 1.6);
-    o.connect(g).connect(this.bus.drum);
-    o.start(t);
-    o.stop(t + 1.7);
+    pitchDrum(this.ctx, this.bus.drum, t, { f0: 70, f1: 28, glide: 1.4, attack: 0.005, peak: 0.7, decay: 1.6, len: 1.7 });
     const r = this.def.root;
     for (const n of [r, r + 1, r + 6, r + 12]) this.horn(t, mtof(n), 1.6, 0.05, this.bus.boss);
     this.crash(t, 2, 0.16);

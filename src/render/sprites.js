@@ -10,7 +10,8 @@ export function hex(c) {
   return '#' + (c >>> 0).toString(16).padStart(6, '0');
 }
 const rgbCache = new Map();
-function rgb(c) {
+// any colour (number, #rgb, #rrggbb, rgb(...)) -> [r, g, b]
+export function rgb(c) {
   if (typeof c === 'string' && rgbCache.has(c)) return rgbCache.get(c);
   let out;
   if (typeof c === 'string' && c.startsWith('rgb')) {
@@ -32,6 +33,10 @@ export function shade(c, amt) {
 export function rgba(c, a) {
   const [r, g, b] = rgb(c);
   return `rgba(${r},${g},${b},${a})`;
+}
+// blend two [r, g, b] arrays by k -> 'rgb(...)'
+export function mix(a, b, k) {
+  return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(',')})`;
 }
 
 // ------------------------------------------------------------------ shape helpers
@@ -87,7 +92,8 @@ function hash(a, b = 0) {
   const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
   return s - Math.floor(s);
 }
-const OUT = 'rgba(40,30,30,0.85)';
+// the ink every hand-drawn shape is outlined with
+export const OUT = 'rgba(40,30,30,0.85)';
 
 // ------------------------------------------------------------------ guns
 const gunCache = new Map();
@@ -203,10 +209,7 @@ function drawGun(ctx, x, y, u, a, wid, forged) {
   ctx.rotate(a);
   if (Math.cos(a) < 0) ctx.scale(1, -1);
   ctx.drawImage(s.canvas, -s.gx + u * 0.1, -s.gy + u * 0.05);
-  // hands
-  circle(ctx, u * 0.12, 0, u * 0.09);
   ctx.restore();
-  return s;
 }
 
 function drawHat(ctx, hat, hx, hy, u, facing) {
@@ -430,9 +433,6 @@ export function drawPerson(ctx, x, y, u0, o) {
   if (o.hat) drawHat(ctx, o.hat, hx, hy, u, facing);
   if (o.zombie && facing !== 'up') drawArms();
   if (o.gun && !gunBehind) {
-    ctx.fillStyle = o.skin;
-    ctx.strokeStyle = OUT;
-    ctx.lineWidth = lw;
     drawGun(ctx, x, shoulderY + u * 0.08, u, o.aim, o.gun, o.forged);
     ctx.save();
     ctx.translate(x, shoulderY + u * 0.08);
@@ -452,7 +452,7 @@ export function drawPerson(ctx, x, y, u0, o) {
 }
 
 // each survivor's signature gun (portraits, the finale cutscene)
-export const SIGNATURE_GUNS = { brick: 'shotgun', sparks: 'smg', doc: 'ar', rook: 'lmg', volt: 'raygun', mags: 'ar' };
+export const SIGNATURE_GUNS = { survivor: 'pistol', brick: 'shotgun', sparks: 'smg', doc: 'ar', rook: 'lmg', volt: 'raygun', mags: 'ar' };
 
 // Menu portrait: the survivor standing, drawn once at 3x for sharp HiDPI screens
 const portraitCache = new Map();
@@ -472,8 +472,8 @@ export function portraitURL(charId) {
 }
 
 export function playerLook(charId) {
-  const c = CHARACTERS[charId] || CHARACTERS.brick;
-  const hair = { brick: '#5a3a22', sparks: '#3a2a20', doc: '#1e1a1a', rook: '#3a3020', volt: '#ece6ff', mags: '#c0502a' }[charId];
+  const c = CHARACTERS[charId] || CHARACTERS.survivor;
+  const hair = { survivor: '#6a4a2a', brick: '#5a3a22', sparks: '#3a2a20', doc: '#1e1a1a', rook: '#3a3020', volt: '#ece6ff', mags: '#c0502a' }[charId];
   return { skin: hex(c.skin), shirt: hex(c.color), pants: '#4a5266', hat: c.hat, hair };
 }
 
@@ -594,7 +594,6 @@ export function drawZombieExtras(ctx, type, x, y, u, t, aim, attack) {
       ctx.fill();
     }
   }
-  void aim;
 }
 
 // ------------------------------------------------------------------ props
@@ -692,7 +691,7 @@ export function drawRock(ctx, x, y, w, h, u, seed, color) {
 // rounded 3/4 box: top face + front face. (x,y) = top-left of footprint on ground in px.
 export function drawBlock(ctx, x, y, w, d, hpx, top, front, u, r = 0.18) {
   const rad = u * r;
-  rr(ctx, x, y - hpx + d * 0.0, w, d + hpx, rad);
+  rr(ctx, x, y - hpx, w, d + hpx, rad);
   fillStroke(ctx, front, OUT, u * 0.05);
   rr(ctx, x, y - hpx, w, d, rad);
   fillStroke(ctx, top, OUT, u * 0.05);
@@ -718,6 +717,37 @@ export function drawSparkle(ctx, x, y, u, t, color = '#fff6c0') {
     ctx.globalAlpha /= a;
   }
   ctx.restore();
+}
+
+// ------------------------------------------------------------------ markers
+// rounded hp bar from (x, y): a dark track (skipped when bg is null) and a fill for frac of w
+export function hpBar(ctx, x, y, w, h, frac, fill, bg = 'rgba(20,10,10,0.7)') {
+  if (bg) {
+    rr(ctx, x, y, w, h, h / 2);
+    ctx.fillStyle = bg;
+    ctx.fill();
+  }
+  rr(ctx, x, y, w * Math.max(0, frac), h, h / 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+// downed-teammate icon: a pulsing red ring (radius r, rBlink on the blink) around a flashing
+// cross of bar x len arms; ringW / out are the ring and cross outline widths
+export function reviveIcon(ctx, x, y, blink, r, rBlink, ringW, bar, len, out) {
+  ctx.beginPath();
+  ctx.arc(x, y, blink ? rBlink : r, 0, Math.PI * 2);
+  ctx.lineWidth = ringW;
+  ctx.strokeStyle = '#ff2a1a';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.rect(x - bar / 2, y - len / 2, bar, len);
+  ctx.rect(x - len / 2, y - bar / 2, len, bar);
+  ctx.lineWidth = out;
+  ctx.strokeStyle = '#2a1e1a';
+  ctx.stroke();
+  ctx.fillStyle = blink ? '#ff2a1a' : '#ffffff';
+  ctx.fill();
 }
 
 export function rarityColor(r) {

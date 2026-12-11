@@ -4,16 +4,34 @@ const fs = require('fs');
 const os = require('os');
 const relay = require('./relay');
 
-const isPerf = process.argv.includes('--perf');
-const isFinale = process.argv.includes('--finale'); // records the end-of-story cutscene
+// Developer flags. Release builds (npm run dist → build.js --release) leave the harness code that
+// serves them (smoke, perf, trailer/finale, stress, crashtest) out of the bundle, so an installed
+// game given one of them would open a hidden window and wait forever for a harness that isn't there.
+const HARNESS_FLAGS = ['--smoke', '--perf', '--finale', '--trailer', '--stress', '--crashtest', '--vector', '--playtest'];
+
+// Returns the command-line arguments this run should obey.
+// args: process.argv (flags may carry values, e.g. --stress=host, --crashtest=live)
+// packaged: app.isPackaged (true for the installed / portable exe, false under npm start)
+function allowedArgs(args, packaged) {
+  if (!packaged) return args;
+  // an installed game keeps --dev (DevTools help with bug reports) but drops the harness flags
+  return args.filter((a) => !HARNESS_FLAGS.includes(a.split('=')[0]));
+}
+const argv = allowedArgs(process.argv, app.isPackaged);
+
+const isPerf = argv.includes('--perf');
+const isFinale = argv.includes('--finale'); // records the end-of-story cutscene
 // crash-report test: --crashtest (sends nothing) or --crashtest=live (really sends two test reports)
-const crashArg = process.argv.find((a) => /^--crashtest(=|$)/.test(a));
+const crashArg = argv.find((a) => /^--crashtest(=|$)/.test(a));
 const crashTest = crashArg ? crashArg.split('=')[1] || 'stub' : null;
-const isTrailer = process.argv.includes('--trailer') || isFinale;
+const isTrailer = argv.includes('--trailer') || isFinale;
 // live co-op stress test: --stress=host or --stress=guest1..3 (see src/stresslive.js)
-const stressRole = (process.argv.find((a) => a.startsWith('--stress=')) || '').slice(9) || null;
-const isSmoke = process.argv.includes('--smoke') || isPerf || isTrailer || !!stressRole || !!crashTest; // perf, the trailer and stress run like a smoke test
-const isDev = process.argv.includes('--dev');
+const stressRole = (argv.find((a) => a.startsWith('--stress=')) || '').slice(9) || null;
+const isSmoke = argv.includes('--smoke') || isPerf || isTrailer || !!stressRole || !!crashTest; // perf, the trailer and stress run like a smoke test
+const isDev = argv.includes('--dev');
+// --playtest or --playtest=<skill>: start a solo run with that skill and points to spend (the last one given wins)
+const playArg = argv.filter((a) => /^--playtest(=|$)/.test(a)).pop();
+const playtest = playArg ? playArg.split('=')[1] || 'volt' : null;
 // the benchmark measures real frame cost, so it runs without the vsync frame cap
 if (isPerf) {
   app.commandLine.appendSwitch('disable-frame-rate-limit');
@@ -44,15 +62,20 @@ function profilePath() {
   return path.join(app.getPath('userData'), 'profile.json');
 }
 
+// a JSON file's contents, or null if it is missing or unreadable
+function readJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
 // Fullscreen is the default: start windowed only if the player turned it off (in a save from
 // since it became the default, settings version 2 - see App.init)
 function savedFullscreen() {
-  try {
-    const s = JSON.parse(fs.readFileSync(profilePath(), 'utf8')).settings || {};
-    return s.gfxV !== 2 || s.fullscreen !== false;
-  } catch {
-    return true;
-  }
+  const s = (readJson(profilePath()) || {}).settings || {};
+  return s.gfxV !== 2 || s.fullscreen !== false;
 }
 
 function createWindow() {
@@ -97,13 +120,7 @@ function createWindow() {
   });
 }
 
-ipcMain.handle('profile:load', () => {
-  try {
-    return JSON.parse(fs.readFileSync(profilePath(), 'utf8'));
-  } catch {
-    return null;
-  }
-});
+ipcMain.handle('profile:load', () => readJson(profilePath()));
 
 ipcMain.handle('profile:save', (_e, data) => {
   fs.mkdirSync(path.dirname(profilePath()), { recursive: true });
@@ -132,7 +149,7 @@ ipcMain.handle('app:fullscreen', (_e, on) => {
   win.setFullScreen(next);
   return next;
 });
-ipcMain.handle('app:args', () => ({ smoke: isSmoke && !isPerf && !isTrailer && !stressRole && !crashTest, perf: isPerf, trailer: isTrailer, finale: isFinale, stress: stressRole, crashtest: crashTest, vector: process.argv.includes('--vector'), dev: isDev }));
+ipcMain.handle('app:args', () => ({ smoke: isSmoke && !isPerf && !isTrailer && !stressRole && !crashTest, perf: isPerf, trailer: isTrailer, finale: isFinale, stress: stressRole, crashtest: crashTest, vector: argv.includes('--vector'), dev: isDev, playtest }));
 
 // Smoke test: the renderer reports when it wants screenshots taken.
 ipcMain.handle('smoke:shot', async (_e, name) => {
@@ -140,6 +157,16 @@ ipcMain.handle('smoke:shot', async (_e, name) => {
   const dir = app.isPackaged ? path.join(app.getPath('temp'), 'dead-ground-shots') : path.join(__dirname, '..', 'test', 'shots');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, name + '.png'), img.toPNG());
+  return true;
+});
+// Smoke: a real (trusted) left click at page coordinates, so the test meets the same pointer
+// events a player's mouse makes; test runs only
+ipcMain.handle('smoke:click', async (_e, x, y) => {
+  if (!isSmoke) return false;
+  const wc = win.webContents, at = { x: Math.round(x), y: Math.round(y) };
+  wc.sendInputEvent({ type: 'mouseMove', ...at });
+  wc.sendInputEvent({ type: 'mouseDown', ...at, button: 'left', clickCount: 1 });
+  wc.sendInputEvent({ type: 'mouseUp', ...at, button: 'left', clickCount: 1 });
   return true;
 });
 // Trailer: tab capture of the game page (page content only, no window frame or picker)
@@ -153,13 +180,15 @@ ipcMain.handle('trailer:save', (_e, data, ext, name) => {
   return file;
 });
 ipcMain.handle('crash:take', () => {
+  const info = readJson(crashPath());
+  if (!info) return null;
+  // reported only once it's deleted, so the same crash never comes up again next launch
   try {
-    const info = JSON.parse(fs.readFileSync(crashPath(), 'utf8'));
     fs.unlinkSync(crashPath());
-    return info;
   } catch {
     return null;
   }
+  return info;
 });
 // crash test only: crash the page for real
 ipcMain.handle('crash:test', () => {

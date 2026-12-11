@@ -4,10 +4,12 @@
 // them, a sunrise, then a thank-you card. Everything is vector-drawn into a canvas at the
 // screen's real resolution (scenery is cached per chunk), so it stays sharp in HD.
 // Esc / Enter / Space / click skips.
-import { drawPerson, playerLook, zombieLook, drawTree, drawBush, rr, ellipse, circle, shade, hex, SIGNATURE_GUNS as GUNS } from './render/sprites.js';
+import { drawPerson, playerLook, zombieLook, drawTree, drawBush, rr, ellipse, circle, shade, hex, rgb, mix, SIGNATURE_GUNS as GUNS } from './render/sprites.js';
 import { mulberry32 as srng } from './game/rng.js';
 import { WEAPONS } from './data/weapons.js';
 import { Rock } from './rock.js';
+import { chopLoop } from './synth.js';
+import { rand, pick, clamp01, smooth, lerp, wrap } from './util/anim.js';
 
 const VW = 1920, VH = 1080; // virtual canvas, scaled to fit the real one
 const PX = 108; // pixels per metre
@@ -16,14 +18,13 @@ const BAR = 62; // letterbox bars
 const EDGE = '#2a1d16';
 const gy = (d) => GY0 + d * (GY1 - GY0); // ground line for a depth (0 = far side of the road, 1 = near)
 const ds = (d) => 0.86 + d * 0.24; // nearer things are a little bigger
-const rand = (a, b) => a + Math.random() * (b - a);
-const pick = (a) => a[(Math.random() * a.length) | 0];
-const clamp01 = (v) => Math.max(0, Math.min(1, v));
-const smooth = (t) => (t = clamp01(t)) * t * (3 - 2 * t);
-const lerp = (a, b, k) => a + (b - a) * k;
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const rgbOf = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-const mixRgb = (a, b, k) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(',')})`;
+// n alternating yellow / black hazard blocks across a w x h band
+const stripes = (c, x, y, w, h, n) => {
+  for (let k = 0; k < n; k++) {
+    c.fillStyle = k % 2 ? '#f2c14e' : '#2a2a2a';
+    c.fillRect(x + k * (w / n), y, w / n, h);
+  }
+};
 
 // ---------------------------------------------------------------- timeline (scene seconds)
 // The truck's run is analytic up to the cut, so the bridge can be placed where it'll be at a set time.
@@ -43,8 +44,8 @@ const CHASERS = [['runner', 55], ['leaper', 12], ['armored', 10], ['screamer', 8
 const HP = { armored: 7, juggernaut: 1e9, screamer: 4, runner: 4, leaper: 4, phantom: 4, burner: 4, walker: 4 };
 
 const SKY = {
-  dawn: ['#2a2140', '#6a3f5e', '#e58a5c'].map(rgbOf),
-  day: ['#8fb7d9', '#f3c58f', '#ffe3a3'].map(rgbOf),
+  dawn: ['#2a2140', '#6a3f5e', '#e58a5c'].map(rgb),
+  day: ['#8fb7d9', '#f3c58f', '#ffe3a3'].map(rgb),
 };
 const CAR_COLS = ['#b5523b', '#4a6a8a', '#c9a24a', '#6f7d3c', '#8a8f99', '#5a3a5a'];
 const WALLS = ['#7a7f8c', '#8b8f99', '#6f7468', '#a8a08a', '#5e5a56', '#7a6a62'];
@@ -866,7 +867,7 @@ class Finale {
 
   drawSky(c, k) {
     const g = c.createLinearGradient(0, BAR, 0, 700);
-    SKY.dawn.forEach((col, i) => g.addColorStop(i / 2, mixRgb(col, SKY.day[i], k)));
+    SKY.dawn.forEach((col, i) => g.addColorStop(i / 2, mix(col, SKY.day[i], k)));
     c.fillStyle = g;
     c.fillRect(0, 0, VW, 720);
     // the sun comes up over the hills as they get away
@@ -883,7 +884,7 @@ class Finale {
     c.drawImage(glow.c, sunX - 300, sunY - 300, 600, 600);
     c.globalAlpha = 1;
     circle(c, sunX, sunY, 62);
-    c.fillStyle = mixRgb([255, 170, 110], [255, 236, 170], k);
+    c.fillStyle = mix([255, 170, 110], [255, 236, 170], k);
     c.fill();
     if (this.birds) {
       c.strokeStyle = 'rgba(42,29,22,0.75)';
@@ -999,10 +1000,7 @@ class Finale {
         g.fill();
         g.stroke();
       }
-      for (let k = 0; k < 10; k++) {
-        g.fillStyle = k % 2 ? '#f2c14e' : '#2a2a2a';
-        g.fillRect(x + k * (bw / 10), h - 26, bw / 10, 26);
-      }
+      stripes(g, x, h - 26, bw, 26, 10);
       return;
     }
     if (reg === 'city' || reg === 'lab') {
@@ -1247,10 +1245,7 @@ class Finale {
     c.textAlign = 'center';
     c.fillStyle = '#e6e1d0';
     c.fillText('LIFT 01', X, Y - 3.0 * m);
-    for (let k = 0; k < 8; k++) {
-      c.fillStyle = k % 2 ? '#f2c14e' : '#2a2a2a';
-      c.fillRect(X - 1.7 * m + k * ((3.4 * m) / 8), Y - 0.25 * m, (3.4 * m) / 8, 0.25 * m);
-    }
+    stripes(c, X - 1.7 * m, Y - 0.25 * m, 3.4 * m, 0.25 * m, 8);
     // red beacon
     const on = Math.sin(this.T * 9) > 0;
     circle(c, X, Y - 3.85 * m, 13);
@@ -1335,7 +1330,6 @@ class Finale {
   drawTruss(c) {
     const top = GY0 - 3.4 * PX * ds(0), bot = GY0 - 0.25 * PX;
     const ok = (x) => !this.blasted || x < C0 || x > C1;
-    c.lineWidth = 16;
     for (const [col, w] of [[EDGE, 16], ['#a8543e', 10]]) {
       c.strokeStyle = col;
       c.lineWidth = w;
@@ -1373,8 +1367,6 @@ class Finale {
 
   drawRail(c) {
     const y = GY1 + 4, h = 0.8 * PX * ds(1);
-    c.strokeStyle = EDGE;
-    c.lineWidth = 12;
     const runs = this.blasted ? [[XB, C0], [C1, XB + BL]] : [[XB, XB + BL]];
     for (const [col, w] of [[EDGE, 12], ['#a8543e', 7]]) {
       c.strokeStyle = col;
@@ -1637,36 +1629,7 @@ function star(c, x, y, r) {
 // engine: low-passed noise chugging at a rate that rises with speed, plus a low growl
 function engineSound(A) {
   const ctx = A.ctx;
-  const src = ctx.createBufferSource();
-  src.buffer = A.noise;
-  src.loop = true;
-  const lp = ctx.createBiquadFilter();
-  lp.type = 'lowpass';
-  lp.frequency.value = 320;
-  const chop = ctx.createGain();
-  chop.gain.value = 0.6;
-  const lfo = ctx.createOscillator();
-  lfo.type = 'square';
-  lfo.frequency.value = 16;
-  const depth = ctx.createGain();
-  depth.gain.value = 0.35;
-  lfo.connect(depth).connect(chop.gain);
-  const growl = ctx.createOscillator();
-  growl.type = 'sawtooth';
-  growl.frequency.value = 46;
-  const glp = ctx.createBiquadFilter();
-  glp.type = 'lowpass';
-  glp.frequency.value = 170;
-  const gg = ctx.createGain();
-  gg.gain.value = 0.35;
-  const out = ctx.createGain();
-  out.gain.value = 0;
-  src.connect(lp).connect(chop).connect(out);
-  growl.connect(glp).connect(gg).connect(out);
-  out.connect(A.sfxBus);
-  src.start();
-  lfo.start();
-  growl.start();
+  const { out, lfo, growl, sources } = chopLoop(ctx, A.noise, A.sfxBus, { cutoff: 320, chop: 0.6, rate: 16, depth: 0.35, growl: { freq: 46, cutoff: 170, gain: 0.35 } });
   let stopped = false;
   return {
     set(v, rev) {
@@ -1680,7 +1643,7 @@ function engineSound(A) {
       if (stopped) return;
       stopped = true;
       out.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
-      setTimeout(() => [src, lfo, growl].forEach((n) => n.stop()), 2000);
+      setTimeout(() => sources.forEach((n) => n.stop()), 2000);
     },
   };
 }

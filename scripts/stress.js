@@ -1,17 +1,13 @@
 // Live co-op stress test: starts four copies of the game (a host and three guests joining by IP)
 // and prints each one's report. Exits non-zero if any copy failed.
-const { spawn } = require('child_process');
-const electron = require('electron');
-const path = require('path');
+const launch = require('./launch');
 
-const env = { ...process.env };
-delete env.ELECTRON_RUN_AS_NODE;
 const roles = ['host', 'guest1', 'guest2', 'guest3'];
 const reports = {};
 const runs = roles.map((role, i) =>
   new Promise((resolve) => {
     setTimeout(() => {
-      const child = spawn(electron, ['.', '--stress=' + role], { env, cwd: path.join(__dirname, '..') });
+      const child = launch(['--stress=' + role]);
       let out = '';
       child.stdout.on('data', (d) => {
         out += d;

@@ -1,12 +1,16 @@
 // Grid based collision helpers. Grid cell values:
 //   0 = free, 1 = solid (blocks movement + bullets), 2 = closed door (blocks both),
 //   3 = low obstacle (blocks movement only: fences, water, sandbags)
-// `sgrid` is an optional Int32Array of player-built structure ids (non-zero = blocked).
+// `sgrid` is an optional Int32Array of player-built structure ids (non-zero = blocked). A negative
+// id is a gate (Gatehouse): it blocks zombies but lets players through (`ally`).
 
-export function cellBlocked(world, sgrid, cx, cz) {
+export function cellBlocked(world, sgrid, cx, cz, ally = false) {
   if (cx < 0 || cz < 0 || cx >= world.W || cz >= world.H) return true;
   const i = cz * world.W + cx;
-  return world.grid[i] !== 0 || (sgrid !== null && sgrid !== undefined && sgrid[i] !== 0);
+  if (world.grid[i] !== 0) return true;
+  if (!sgrid) return false;
+  const s = sgrid[i];
+  return s > 0 || (s < 0 && !ally);
 }
 
 export function bulletBlocked(world, cx, cz) {
@@ -15,13 +19,13 @@ export function bulletBlocked(world, cx, cz) {
   return v === 1 || v === 2;
 }
 
-export function circleBlocked(world, sgrid, x, z, r) {
+export function circleBlocked(world, sgrid, x, z, r, ally = false) {
   const x0 = Math.floor(x - r), x1 = Math.floor(x + r);
   const z0 = Math.floor(z - r), z1 = Math.floor(z + r);
   const r2 = r * r;
   for (let cz = z0; cz <= z1; cz++) {
     for (let cx = x0; cx <= x1; cx++) {
-      if (!cellBlocked(world, sgrid, cx, cz)) continue;
+      if (!cellBlocked(world, sgrid, cx, cz, ally)) continue;
       const nx = x < cx ? cx : x > cx + 1 ? cx + 1 : x;
       const nz = z < cz ? cz : z > cz + 1 ? cz + 1 : z;
       const dx = x - nx, dz = z - nz;
@@ -40,8 +44,8 @@ export function moveCircle(world, sgrid, ent, dx, dz, r) {
   const sx = dx / steps, sz = dz / steps;
   const ox = ent.x, oz = ent.z;
   for (let s = 0; s < steps; s++) {
-    if (sx !== 0 && !circleBlocked(world, sgrid, ent.x + sx, ent.z, r)) ent.x += sx;
-    if (sz !== 0 && !circleBlocked(world, sgrid, ent.x, ent.z + sz, r)) ent.z += sz;
+    if (sx !== 0 && !circleBlocked(world, sgrid, ent.x + sx, ent.z, r, !!ent.ally)) ent.x += sx;
+    if (sz !== 0 && !circleBlocked(world, sgrid, ent.x, ent.z + sz, r, !!ent.ally)) ent.z += sz;
   }
   return Math.hypot(ent.x - ox, ent.z - oz) / len;
 }
@@ -103,12 +107,24 @@ export function rayCircle(ox, oz, dx, dz, cx, cz, r) {
   return t < 0 ? -1 : t;
 }
 
+// Offset from (ox,oz) toward (tx,tz) with its length clamped to [min,max]: { dx, dz, dd }.
+export function aimClamp(ox, oz, tx, tz, min, max) {
+  const dx = tx - ox, dz = tz - oz;
+  const d = Math.hypot(dx, dz) || 1, dd = Math.max(min, Math.min(max, d));
+  return { dx: (dx / d) * dd, dz: (dz / d) * dd, dd };
+}
+
+// Launch velocity for an arc from height y0 that lands (dx,dz) away after T seconds under gravity g.
+export function lobVelocity(dx, dz, T, g, y0) {
+  return { vx: dx / T, vz: dz / T, vy: (0.5 * g * T * T - y0) / T };
+}
+
 // Cells occupied by a player-built wall centred at (cx,cz).
 export function wallCells(cx, cz, horizontal, length) {
   const cells = [];
   const half = Math.floor(length / 2);
   const bx = Math.floor(cx), bz = Math.floor(cz);
-  for (let k = -half; k <= half; k++) {
+  for (let k = -half; k < length - half; k++) { // even lengths sit one cell to the low side
     cells.push(horizontal ? [bx + k, bz] : [bx, bz + k]);
   }
   return cells;

@@ -11,10 +11,28 @@ const clients = new Map();
 
 // Game snapshots are skipped for a client whose socket is backed up, so a slow
 // connection gets the latest state instead of a growing queue of stale ones.
+// Their one-off events (sounds, hits, messages) are held and arrive with the next
+// snapshot sent, as in Net.sendSnap (src/net.js) for game-code players.
 const MAX_QUEUED = 64 * 1024;
+const MAX_HELD_EVENTS = 400;
 
 function send(ws, obj) {
   if (ws && ws.readyState === 1) ws.send(typeof obj === 'string' ? obj : JSON.stringify(obj));
+}
+
+// d: the host's snapshot {t:'snap', s}; out: it already wrapped for sending as is
+function sendSnap(c, d, out) {
+  const events = (d.s && d.s.E) || [];
+  if (c.bufferedAmount > MAX_QUEUED) {
+    c.heldEvents.push(...events);
+    if (c.heldEvents.length > MAX_HELD_EVENTS) c.heldEvents.splice(0, c.heldEvents.length - MAX_HELD_EVENTS);
+    return;
+  }
+  if (c.heldEvents.length) {
+    out = JSON.stringify({ t: 'h', d: { ...d, s: { ...d.s, E: [...c.heldEvents, ...events] } } });
+    c.heldEvents = [];
+  }
+  send(c, out);
 }
 
 function start(port) {
@@ -49,6 +67,7 @@ function start(port) {
           } else {
             ws.role = 'client';
             ws.id = nextId++;
+            ws.heldEvents = [];
             clients.set(ws.id, ws);
             send(ws, { t: 'welcome', id: ws.id });
             send(host, { t: 'join', id: ws.id, d: msg.d || {} });
@@ -60,8 +79,8 @@ function start(port) {
           const out = JSON.stringify({ t: 'h', d: msg.d });
           const snap = msg.d && msg.d.t === 'snap';
           for (const c of msg.to == null ? clients.values() : [clients.get(msg.to)]) {
-            if (snap && c && c.bufferedAmount > MAX_QUEUED) continue;
-            send(c, out);
+            if (snap && c) sendSnap(c, msg.d, out);
+            else send(c, out);
           }
         } else {
           send(host, { t: 'c', from: ws.id, d: msg.d });

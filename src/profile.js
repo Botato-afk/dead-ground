@@ -1,17 +1,13 @@
-// Persistent player profile (progress, upgrades, settings) stored in the app's userData folder.
-import { CHARACTER_IDS, MAX_LEVEL, UPGRADE_COST } from './data/characters.js';
-
+// Persistent player profile (progress, settings) stored in the app's userData folder.
+// Salvage still accrues between games but has nothing to buy while the skill web replaces the
+// old class upgrades. Old profiles may still carry `levels` and `char`; nothing reads them.
 export function defaultProfile() {
-  const levels = {};
-  for (const id of CHARACTER_IDS) levels[id] = 1;
   return {
     version: 1,
     name: 'Survivor',
     salvage: 0,
     unlocked: 1,
     completed: [],
-    levels,
-    char: 'brick',
     best: {},
     stats: { kills: 0, games: 0, wins: 0 },
     bugReports: [],
@@ -29,7 +25,6 @@ export async function loadProfile() {
   return {
     ...def,
     ...data,
-    levels: { ...def.levels, ...(data.levels || {}) },
     settings: { ...def.settings, ...(data.settings || {}) },
     stats: { ...def.stats, ...(data.stats || {}) },
   };
@@ -42,8 +37,4 @@ export async function saveProfile(p) {
   } catch (e) {
     console.error('save failed', e);
   }
-}
-
-export function upgradeCost(level) {
-  return level >= MAX_LEVEL ? null : UPGRADE_COST[level];
 }

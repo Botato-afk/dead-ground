@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dead Grounds Skill Web</title>
+<meta name="claude:search" content="An interactive mockup of a classless skill web for a co-op zombie survival game. Pick one of six starting skills at the hub, then click nodes to spend a run's points through that skill's sector, its braided minor routes and crossroads, and the border clusters it shares with its neighbours. Dark wood and parchment game styling around a radial passive tree. Also called a skill tree, sphere grid, talent web or build planner.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday game tool: a planner a designer clicks through, calm and legible
+   IDEA the in-game skill web overlay, a radial passive tree drawn on dark wood with parchment cards like the game's own UI
+   PICTURE the whole web: six coloured sectors around a hub, borders between them, allocated paths lit
+   COLOUR dark wood ground, parchment cards, gold for points, each sector in its character's colour
+   TYPE Fredoka display + Nunito text (the game's fonts)
+   LAYOUT laptop: slim header, web left, detail and build cards right; phone: header, web, detail, build */
+:root{color-scheme:dark;--bg:#21160f;--wood:#3d2b22;--edge:#120c08;--parch:#f6e9cc;--ink:#3b2a1e;--cream:#fbf1dc;--dim:#c9b79a;--gold:#f2c14e;--red:#e2574c}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--cream);font:16px/1.5 Nunito,system-ui,sans-serif;overflow-x:clip}
+header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px 24px;padding:20px max(3vw,16px) 14px}
+h1{font:600 clamp(28px,4vw,40px)/1.05 Fredoka,Nunito,sans-serif;margin:0;color:var(--parch);letter-spacing:-.01em}
+.sub{margin:6px 0 0;color:var(--dim);font-size:15px;max-width:62ch}
+.ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.ctrl label{font-weight:700;font-size:14px;color:var(--dim)}
+.pts{font:600 24px Fredoka,sans-serif;color:var(--gold);white-space:nowrap;min-width:5.5em}
+.pts.over{color:var(--red)}
+input[type=range]{accent-color:var(--gold);width:150px;height:44px;margin:0}
+button{font:700 14px Nunito,sans-serif;min-height:44px;padding:0 14px;border-radius:10px;border:2px solid #5d4434;background:var(--wood);color:var(--cream);cursor:pointer}
+button:hover{border-color:var(--gold)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button[aria-pressed=true]{background:#5a3f2c;border-color:var(--gold)}
+button:disabled{opacity:.45;cursor:default}
+.presets{display:flex;flex-wrap:wrap;gap:6px}
+.presets button{min-height:36px;font-size:13px;padding:0 10px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;padding:0 max(3vw,16px) 28px;align-items:start}
+.fig{position:relative;height:min(82vh,900px);min-height:460px;background:radial-gradient(circle at 50% 50%,#2e2016 0,#1a110b 72%);border:2px solid #4a3426;border-radius:16px;overflow:hidden;touch-action:none}
+.fig svg{position:absolute;inset:0;width:100%;height:100%;cursor:grab;user-select:none;-webkit-user-select:none}
+.fig svg.drag{cursor:grabbing}
+.zoom{position:absolute;right:10px;bottom:10px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:70%}
+.zoom button{background:rgba(61,43,34,.92)}
+.hint{margin:8px 2px 0;font-size:13px;color:var(--dim)}
+.check{font-weight:800}
+.check.bad{color:var(--red)}
+aside{display:flex;flex-direction:column;gap:14px}
+.card{background:var(--parch);color:var(--ink);border-radius:14px;padding:16px 18px;border:2px solid #dcc79c;box-shadow:0 3px 0 #b89c6c}
+.card h2{font:600 24px/1.1 Fredoka,sans-serif;margin:2px 0 6px;color:var(--ink)}
+.card h3{font:600 17px Fredoka,sans-serif;margin:12px 0 2px}
+.kind{margin:0;font-size:14px;font-weight:800;color:#80593c}
+.desc{margin:6px 0 10px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.chip{font-size:13px;font-weight:700;padding:2px 9px;border-radius:99px;background:#ead7ae;color:#5a3f2c}
+.status{font-size:14px;font-weight:800;margin:0 0 10px}
+.status.on{color:#2f7a3a}.status.reach{color:#8a5a12}.status.lock,.status.no{color:#9a3b2f}
+.card button{background:#3d2b22;border-color:#3d2b22;color:var(--cream)}
+.card button:hover{border-color:#b8862e}
+.swatch{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;vertical-align:-1px;border:1px solid rgba(0,0,0,.35)}
+.bl{margin:0;padding:0;list-style:none}
+.bl li{padding:3px 0;border-bottom:1px solid #e3cf9f}
+.bl li:last-child{border-bottom:0}
+.muted{color:#80664c;font-size:14px}
+.note{margin:8px 0 0;font-size:13px;color:#80664c}
+.legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;font-size:14px}
+.legend div{display:flex;align-items:center;gap:8px}
+.legend svg{flex:none}
+.ring{fill:none;stroke:#3b2b20;stroke-width:1;stroke-dasharray:2 6;vector-effect:non-scaling-stroke}
+.wd{fill:var(--c);opacity:.07}
+.wd.mine{opacity:.15}.wd.dim{opacity:.025}
+.e{stroke:#4c3a2b;stroke-width:1.5;vector-effect:non-scaling-stroke}
+.e.reach{stroke:#a08060;stroke-dasharray:4 4}
+.e.on{stroke:var(--c);stroke-width:4}
+.e.lock{opacity:.28}
+.n{cursor:pointer}
+.n .hit{fill:transparent}
+.n .b{fill:#2b1d14;stroke:var(--c);stroke-width:2;stroke-opacity:.6;vector-effect:non-scaling-stroke}
+.n .b2,.n .tg{fill:none;stroke:var(--c);stroke-width:1.5;vector-effect:non-scaling-stroke;opacity:.75}
+.n .tg{stroke-dasharray:2 3}
+.n .cd{fill:var(--c);opacity:.85}
+.n.off .b{stroke-dasharray:3 3}
+.n.reach .b{stroke-opacity:1;stroke-width:3;fill:#40291a}
+.n.on .b{fill:var(--c);stroke:#fbf1dc;stroke-opacity:1;stroke-dasharray:none}
+.n.on .b2{stroke:#1a110b}
+.n.on .cd{fill:#1a110b}
+.n.lock{opacity:.24}
+.n.sel .b{stroke:#ffffff;stroke-width:4;stroke-opacity:1}
+.n:hover .b{stroke-opacity:1}
+.kH .b{fill:#3d2b22;stroke:#f2c14e;stroke-width:3}
+#web .gone{display:none}
+#labels text{fill:#fbf1dc;font-family:Nunito,sans-serif;font-weight:800;text-anchor:middle;paint-order:stroke;stroke:#170f09;stroke-linejoin:round;display:none;pointer-events:none}
+svg.zoomed #labels text.show{display:inline}
+#names text{text-anchor:middle;font-family:Fredoka,sans-serif;font-weight:600;pointer-events:none}
+#names .sk{font-family:Nunito,sans-serif;font-weight:700;fill:#c9b79a}
+#bnames text{text-anchor:middle;font-family:Nunito,sans-serif;font-weight:800;pointer-events:none;opacity:.85}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}.fig{height:min(100vw,640px);min-height:360px}}
+@media(max-width:600px){header{align-items:flex-start}.ctrl{width:100%}input[type=range]{flex:1 1 140px;width:auto;min-width:140px}.legend{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Dead Grounds skill web</h1>
+    <p class="sub">Classless mockup. Your first level-up picks one of six starting skills at the centre; every point after that pushes outward through its sector. Draft content: every name and number is a proposal.</p>
+  </div>
+  <div class="ctrl">
+    <label for="pts">Points per run</label>
+    <input type="range" id="pts" min="4" max="48" value="24">
+    <span class="pts" id="ptsOut">0 / 24</span>
+    <button id="undo">Undo</button>
+    <button id="reset">Reset</button>
+    <div class="presets" role="group" aria-label="Design-target point budgets">
+      <button data-p="12">Mid-run · 12</button>
+      <button data-p="24">Full run · 24</button>
+      <button data-p="32">Long run · 32</button>
+    </div>
+  </div>
+</header>
+<main>
+  <section>
+    <div class="fig" id="fig">
+      <svg id="web" viewBox="-670 -670 1340 1340" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Radial skill web with six skill sectors"></svg>
+      <div class="zoom">
+        <button id="vRing" aria-pressed="false">Whole ring</button>
+        <button id="zAll">Fit</button>
+        <button id="zIn" aria-label="Zoom in">+</button>
+        <button id="zOut" aria-label="Zoom out">−</button>
+      </div>
+    </div>
+    <p class="hint">In-game view: before your first pick you see only the six starting skills; after it, only your skill's sector and its two border clusters. Turn on Whole ring to see every sector while designing. Drag to pan, scroll or pinch to zoom. Click a node to take it, click again to refund it. On touch, tap once to inspect and again to take. Budgets are design targets; XP gets tuned to match the web. <span class="check" id="check"></span></p>
+  </section>
+  <aside>
+    <div class="card" id="detail">
+      <p class="kind" id="dk"></p>
+      <h2 id="dn"></h2>
+      <p class="desc" id="dd"></p>
+      <div class="chips" id="dc"></div>
+      <p class="status" id="ds"></p>
+      <button id="dact">Take this node</button>
+    </div>
+    <div class="card">
+      <h2>Your build</h2>
+      <p class="muted" id="bsum"></p>
+      <div id="blist"></div>
+      <p style="margin:12px 0 0"><button id="copy">Copy build</button></p>
+    </div>
+    <div class="card">
+      <h2>Node types</h2>
+      <div class="legend" id="legend"></div>
+    </div>
+  </aside>
+</main>
+<script>
+{
+// BEGIN web data: generated by scripts/mockup.js from src/data/web.js, do not edit here
+const WEDGE=22,BSPREAD=6.5,RAD=r=>30+r*42;
+const SZ={H:20,R:15,C:14,N:10,S:11,F:9,M:7};
+const BIG=new Set(["N","S","F","C"]);
+const KIND={H:"Start",R:"Starting skill",M:"Minor",N:"Notable",S:"Signature choice · pick 1 of 3",F:"Sidegrade · pick 1 of 2",C:"Capstone"};
+const MIN={vigor:["Vigor","+15 max health"],breath:["Second Breath","Health starts regenerating sooner and 20% faster"],aegis:["Aegis","+20 shield that recharges after 5s without damage"],thick:["Thick Skin","5% less damage taken"],thorns:["Thorns","Zombies that hit you take 15 damage"],power:["Firepower","+6% weapon damage"],trigger:["Hair Trigger","+6% fire rate"],hands:["Nimble Hands","+10% reload speed"],haste:["Fleet Foot","+5% move speed"],crit:["Deadeye","+5% chance to deal double damage"],band:["Bandolier","+15% max reserve ammo"],nade:["Grenadier","+15% grenade damage"],greed:["Scavenger","+10% points earned"],vamp:["Bloodthirst","Heal 2 HP per kill"],focus:["Focus","6% faster ability recharge"]};
+// Shared sector skeleton: slot, kind, ring, angle within wedge (-1..1), parents.
+// Lanes braid (inner route a / outer route b) between notables; the crossroads X links the two inner routes through a wheel of minors around the centre notable.
+const SLOTS=[["root","R",1,0,""],["c2","M",2,0,"root"],["sA","S",3.6,-.4,"c2"],["sB","S",3.9,0,"c2"],["sC","S",3.6,.4,"c2"],
+["l2","M",2,-.6,"root"],["l3","N",3,-.82,"l2"],["la4","M",4,-.64,"l3"],["la5","M",5,-.52,"la4"],["lb4","M",4,-.97,"l3"],["lb5","M",5,-.95,"lb4"],
+["L6","N",6,-.74,"la5 lb5"],["lc7","M",7,-.55,"L6"],["lc8","M",8,-.55,"lc7"],["ld7","M",7,-.92,"L6"],["ld8","M",8,-.92,"ld7"],
+["L9","N",9,-.75,"lc8 ld8"],["lx","N",9.4,-.4,"lc8"],["l10","M",10,-.7,"L9"],["l11","M",11,-.68,"l10"],["Lcap","C",12,-.62,"l11"],
+["r2","M",2,.6,"root"],["r3","N",3,.82,"r2"],["ra4","M",4,.64,"r3"],["ra5","M",5,.52,"ra4"],["rb4","M",4,.97,"r3"],["rb5","M",5,.95,"rb4"],
+["R6","N",6,.74,"ra5 rb5"],["rc7","M",7,.55,"R6"],["rc8","M",8,.55,"rc7"],["rd7","M",7,.92,"R6"],["rd8","M",8,.92,"rd7"],
+["R9","N",9,.75,"rc8 rd8"],["rx","N",9.4,.4,"rc8"],["r10","M",10,.7,"R9"],["r11","M",11,.68,"r10"],["Rcap","C",12,.62,"r11"],
+["X","M",5.8,0,"la5 ra5"],["Wl","M",6.7,-.24,"X"],["Wr","M",6.7,.24,"X"],["Wt","M",7.6,0,"Wl Wr"],["Fm","N",6.7,0,"X Wl Wr Wt"],
+["F1","F",8.5,-.27,"Wt"],["F2","F",8.5,.27,"Wt"],["c9","M",8.7,0,"Wt"],["c10","M",9.7,0,"c9"],["Tm","N",10.6,0,"c10"],["c11","M",11.4,0,"Tm"],["Cc","C",12.3,0,"c11"]];
+const BSLOTS=[["e1","M",6,-.6,"<rb5"],["e2","M",6,.6,">lb5"],["core","N",7.3,0,"e1 e2"],["t1","M",8.6,0,"core"],["t2","N",9.9,0,"t1"]];
+const C="c"; // marks a conditional minor
+const WALL=["Mortar Mix","+10% wall HP"],STAKES=["Sharpened Stakes","+20% spike damage"],CAL=["Calibration","+8% turret damage"],PLATE=["Armor Plating","+20% turret HP"],QD=["Quick Deploy","6% faster turret recharge"],LONG=["Long Shift","+5s turret duration"],VOLT=["Voltage","+8% lightning damage"],STUN=["Long Stun","+0.2s stun"],CHAIN=["Long Arc","+1 chain"],PAY=["Payload","+8% shell damage"],BR=["Blast Radius","+10% blast radius"],LIFE=["Shelf Life","+5s bag life"],POT=["Potency","+8% healing"],DUR=["Long Field","+1.5s field duration"],WIDE=["Wide Field","+10% field radius"];
+// Content per sector, in SLOTS order: root, c2, sA, sB, sC, left lane (l2..Lcap), right lane (r2..Rcap), centre (X..Cc).
+const SECT=[
+{k:"br",name:"Brick",skill:"Barricade",lean:"Balanced",col:"#e8933a",nodes:[
+["Barricade","Build wooden walls zombies must smash through. 460 HP (+10% per wave, like every skill), 4 charges, 18.5s recharge, up to 4 walls standing. Built in: +25 max health. Look: hard hat and orange work shirt."],WALL,
+["Steel Walls","Walls become reinforced steel: 600 HP instead of 460, and 5 segments long instead of 3."],
+["Gatehouse","Every wall has a gate in its middle. You and your allies walk through it freely; zombies can't."],
+["Rubble Field","Broken walls leave rubble for 8s that slows zombies crossing it 50%. Building a wall on your rubble clears it and gives back half a charge."],
+// left lane: bodyguard, toward Fortitude
+"vigor",["Cover","You and allies within 3m of your walls take 20% less damage."],
+["Shoulder to Shoulder","5% less damage taken for each ally within 4m",C],"focus","thick","aegis",
+["Hold Position","After standing still for 1s within 3m of one of your walls: +15% weapon damage and reload speed."],
+["Sentry Duty","You and allies within 3m of your walls reload 10% faster",C],"vigor","breath","trigger/o",
+["Warded Walls","Phantoms can't blink past your walls, and zombie spit and other projectiles that hit them do no damage."],
+["Shelter","Allied Zones that touch your walls last 50% longer and grow 25%.","Zone"],
+["Rally Point","You and allies within 3m of your walls regenerate 1 HP/s",C],"vigor",
+["Last Line","When you or an ally within 8m would go down, they stay up at 1 HP, walls burst up around them for 6s and they're immune for 2s. Once per wave for each player."],
+// right lane: spikes, toward Engineering
+"thorns",["Spiked Barricades","Zombies that hit your walls take 26 damage per hit."],
+STAKES,WALL,"power/o",["Spare Planks","+1 Barricade charge"],
+["Kill Box","Zombies attacking your walls are marked for 2s: everyone deals +20% damage to them."],
+["Bloodied Stakes","Zombies hurt by your spikes take +10% damage from you for 3s",C],STAKES,"crit/o",["Splinters","Spikes also slow attackers 20% for 1s",C],
+["Barbed Wire","Zombies within 1.5m of your walls are slowed 30%."],
+["Fortified Position","Deployables within 5m of your walls take 30% less damage, your walls included.","Deployable"],
+STAKES,"thorns",
+["Splinter Burst","When one of your walls breaks, it explodes: 200 damage (+10% per wave) and a 40% slow for 2s to zombies within 3m."],
+// centre: crossroads wheel, sidegrades, Tremor
+"focus",["Busy Hands","Building a wall reloads 25% of your magazine",C],["Footing","5% less damage taken while touching a wall",C],["Spare Nails","8% faster Barricade recharge"],
+["Foreman","When one of your walls breaks, you get half a charge back."],
+["Sandbag Ring","Barricade builds a ring of short walls around you instead of a line, corners left open. Look: sandbag satchel."],
+["Long Line","Barricade builds one wall twice as long, placed at your crosshair (up to 14m away). Look: sledgehammer on the back."],
+"vigor","focus",["Tremor","Placing a wall knocks zombies beside it back 1.5m and stuns them for 1s (bosses stand firm)."],
+["Groundwork","Walls placed in the last 5s take 25% less damage",C],
+["Fortress","+2 walls standing. Walls that haven't been hit for 4s regenerate 2% of their HP per second."]]},
+{k:"sp",name:"Sparks",skill:"Sentry Turret",lean:"Mostly solo",col:"#4f9be8",nodes:[
+["Sentry Turret","Deploy an automated turret that shoots nearby zombies. 28 damage, 3.2 shots/s, lasts 40s, 400 HP (+10% per wave), up to 2 out at once, 22s recharge. Placing a third replaces your oldest, which counts as expired. Built in: reload 15% faster. Look: goggles and blue overalls."],CAL,
+["Explosive Rounds","Turret shots explode, splashing zombies within 1.3m for 40% of the shot's damage."],
+["Flame Sentry","The turret becomes a 6m flamethrower: each burst hits every zombie in a 40° cone for half damage and sets it burning (half damage a second for 3s), and it leaves burning ground (a Zone) once a second."],
+["Rail Sentry","The turret fires one piercing rail shot every 1.2s for 4× damage, hitting every zombie in a line (20% less for each one it passes through)."],
+// left lane: tinkering and toughness, toward Engineering
+"hands",["Spin Up","Placing a turret gives you +25% fire rate for 6s."],
+["Hot Swap","Placing a turret gives you +10% reload speed for 6s",C],QD,PLATE,"vigor/o",
+["Ammo Feed","Placing a turret tops up your magazine from reserve. You and allies within 4m of your turrets reload 25% faster."],
+LONG,["Field Repairs","Standing within 3m of your turret repairs it 2.5% of its HP per second",C],PLATE,"breath/o",
+["Bulwark Mode","Zombies within 6m of your turret attack it instead (bosses ignore it), and it takes 25% less damage."],
+["Shared Frame","Your turrets repair other Deployables within 4m, yours and allies', for 4% of their HP per second.","Deployable"],
+PLATE,["Spite Circuits","Turrets deal +20% damage while below half HP",C],
+["Death Rattle","A turret at 0 HP overloads: it can't be hurt and fires twice as fast for 5s, then explodes for 10× a shot's damage within 3m."],
+// right lane: precision, toward Electrical
+"crit",["Shared Targeting","Your turrets fire at the zombie you're aiming at (within 1.5m of your crosshair), if it's in their range."],
+"trigger",CAL,"vamp/o",["Wide Sweep","+15% turret range"],
+["Recall","Press Ability within 2m of one of your turrets to pick it up: the share of its time left comes back as that share of a charge."],
+["Spotter","Zombies your turret has hit take +8% damage from you (not your turrets)",C],"crit","trigger",["Shock Rounds","Turret hits have a 10% chance to stun for 0.5s",C],
+["Overwatch","Your turrets shoot zombies attacking you or allies first, and deal +30% damage to them."],
+["Stun Lock","Your turrets deal +40% damage to stunned or slowed zombies, whoever stunned them.","Stun"],
+CAL,["Twin Feed","Turrets fire 10% faster while two or more are out",C],
+["Twin Barrels","Turrets fire two shots at once: the second at the next closest zombie, or the same one."],
+// centre
+QD,"hands",CAL,LONG,
+["Salvage","When a turret expires or breaks it drops scrap for 15s: grab it for 30% of a charge back and a full magazine."],
+["Drone Mode","The turret becomes a drone that follows you. It can't be attacked but deals 30% less damage. Look: drone controller backpack."],
+["Emplacement","Only one turret, but it lasts 3× as long (2 minutes) and has double HP. Look: welding mask."],
+PLATE,["Paint Marker","Your turrets target zombies you've shot in the last 3s first",C],
+["Target Painter","Zombies your turret hits take +15% damage from you (not your turrets) for 3s."],CAL,
+["Sentry Network","+1 turret out at once. Turrets within 10m of each other are linked by an arc that deals a turret shot's damage per second to zombies crossing it."]]},
+{k:"vo",name:"Volt",skill:"Chain Lightning",lean:"Solo",col:"#a77cf0",nodes:[
+["Chain Lightning","Lightning arcs between zombies and stuns them. 200 damage, chains to 7, 1.3s stun. 2 charges, each recharging in 10s. Built in: move 8% faster. Look: wild hair and purple lab coat."],VOLT,
+["Overcharge","Every cast fires a second arc that starts from a different zombie, and both chain one extra time."],
+["Ball Lightning","Cast launches a slow orb at your crosshair's direction: for 4s it zaps every zombie within 4m for 10% damage every 0.5s, then bursts for 60% damage within 3m, stunning."],
+["Static Field","Every zombie your lightning hits leaves electrified ground (a Zone, 1.5m, 4s) that stuns each zombie entering it for 0.5s."],
+// left lane: mobility, toward Electrical
+"haste",["Flicker Step","Casting blinks you 4m in the direction you're moving (not when standing still)."],
+["Afterimage","For 2s after a blink you take 15% less damage",C],"focus","aegis","band/o",
+["Kinetic Charge","While sprinting (moving for 1s without stopping), your charges recharge 40% faster."],
+"haste",["Static Shoes","+10% recharge speed while moving",C],"haste","vigor/o",
+["Slipstream","While sprinting (moving for 1s without stopping), zombies you pass within 1.5m take 40 damage and are slowed 30% for 1s (once a second each)."],
+["Arc Relay","When no zombie is in reach, your arcs jump through a Deployable within 8m (anyone's) to find one, without using up a chain.","Deployable"],
+VOLT,["Storm Front","+10% lightning damage while moving",C],
+["Thunderhead","While you move, a bolt hits the nearest zombie within 10m every 1.5s for 60 damage."],
+// right lane: control, toward Ordnance
+STUN,["Short Circuit","Zombies killed by your lightning burst, dealing 40 damage to zombies within 2m and stunning them 0.5s."],
+CHAIN,VOLT,"power/o",["Grounding","Zombies you stun deal 20% less damage for 3s after the stun ends",C],
+["Arc Leap","Allies within 1.5m of your lightning's path move 15% faster for 4s."],
+STUN,["Conductive","Zombies standing in any Zone take +10% lightning damage",C],CHAIN,"crit/o",
+["Magnetize","Lightning pulls every zombie it hits (not bosses) up to 1.5m toward the first target, bunching them up."],
+["Ionized Ground","Your lightning stuns zombies standing in a Zone twice as long and electrifies the Zone: each zombie entering it is stunned 0.5s.","Zone"],
+STUN,["Arc Flash","The first zombie hit takes +30% damage",C],
+["Superconductor","No chain limit: lightning keeps jumping while a zombie is within 6m, losing 15% damage per jump."],
+// centre
+"focus",VOLT,STUN,CHAIN,
+["Capacitor","While all your charges are full, your next cast deals +35% damage and stuns 0.5s longer."],
+["Conductor","Each charge loads your gun with 6 charged shots instead of casting: each shot's first hit arcs on to 2 more zombies for 40% of your lightning damage, stunning half as long."],
+["Skybolt","Lightning strikes from the sky at the zombie nearest your crosshair (within 3m) and chains outward from there."],
+"focus",["Ion Trail","Zombies you stun stay 20% slower for 2s after the stun ends",C],
+["Ionize","Zombies you stun take +25% damage from everyone while stunned."],VOLT,
+["Tempest","+1 charge (3 in total), and arcs can hit the same zombie twice."]]},
+{k:"ro",name:"Rook",skill:"Airstrike",lean:"Solo",col:"#9bb653",nodes:[
+["Airstrike","Call a mortar barrage on a target. 6 shells, 240 damage each, 3.3m blasts, 28s recharge. Built in: +10% weapon damage. Look: helmet and olive fatigues."],PAY,
+["Napalm","8 shells, and each leaves burning ground (a Zone, 2m) for 4s that deals 15% of a shell's damage per second."],
+["Precision Strike","One heavy shell (plus any Extra Shells) on the target: 3× damage in a tighter blast (60% the size), and the recharge is 50% shorter."],
+["Creeping Barrage","Shells land in a line from 2m in front of you to the target, one after another over 3s, clearing a lane."],
+// left lane: artillery, toward Ordnance
+"power",["Shell Shock","Zombies that survive a shell are slowed 40% for 3s."],
+BR,PAY,"breath/o","thick",
+["Concussion","Shells stun zombies for 0.6s."],
+BR,["Fire Mission","Shells landing within 3m of where another of your shells landed in the last 2s deal +15% damage",C],PAY,"vigor/o",
+["Bunker Buster","Shells deal double damage to armored zombies and minibosses."],
+["Incendiary","A shell landing in any Zone sets it ablaze: zombies inside burn for 20 damage per second (and for 1s after leaving).","Zone"],
+PAY,["Shell Fragments","Shells throw shrapnel that hits zombies up to 5m away (in sight) for 20 damage",C],
+["Gunship","Each Airstrike brings a gunship that circles you for 8s, shooting the nearest zombie within 12m every 0.3s for 25 damage."],
+// right lane: marksmanship, toward Munitions
+"crit",["Suppressive Fire","Hold the trigger for 2s and your fire rate rises 20% until you let go."],
+"trigger","power","greed/o","nade",
+["Resupply Run","Each Airstrike gives you a grenade (up to your max)."],
+"crit",["Steady Aim","+10% crit chance while standing still",C],"trigger",["Trigger Discipline","Reloads started within 3s of a kill are 15% faster",C],
+["Tracer Rounds","Your bullets mark zombies for 4s. Your next Airstrike sends one shell after each marked zombie within 8m of the target, landing on it."],
+["Coordinated Fire","Turrets (anyone's) inside your strike area fire 50% faster for 5s.","Deployable"],
+"crit",["Headhunter","Critical hits take 0.2s off the Airstrike recharge",C],
+["Marksman","Critical hits deal 3× damage instead of 2×, and slow zombies 30% for 2s."],
+// centre
+PAY,"power",BR,["Extra Shell","+1 shell"],
+["Veteran","Weapon kills take 0.4s off the Airstrike recharge."],
+["Danger Close","No targeting: the shells burst at once in a ring 3.5m around you, throwing zombies (not bosses) 3m away from you."],
+["Forward Observer","Strike anywhere you can point at (no range limit); shells land 1s later."],
+PAY,["Danger Pay","+10% weapon damage for 5s after calling a strike",C],
+["Covering Fire","From calling an Airstrike until its last shell lands, you and allies within 10m get +20% weapon damage."],BR,
+["Air Superiority","Airstrike gets a second charge."]]},
+{k:"ma",name:"Mags",skill:"Supply Drop",lean:"Team",col:"#f2c14e",nodes:[
+["Supply Drop","Drop supply bags around you; anyone who would gain something from one can grab it. 3 bags, each a full ammo restock and +1 grenade, bags last 30s, 41s recharge. Built in: +25% max reserve ammo. Look: beanie and tan vest."],"band",
+["Mag Refill","Bags also refill magazines."],
+["Special Rounds","Grabbing one of your bags gives 12s of incendiary rounds: bullets set zombies burning for 12 damage a second for 3s."],
+["Field Rations","Bags also heal 35 HP and give a 25 shield."],
+// left lane: ordnance and stockpiles, toward Munitions
+"nade",["Grenade Crate","Bags hold one more grenade."],
+LIFE,"focus","haste/o",["Deep Pockets","+1 max grenade"],
+["Stockpile","Bags that expire with nobody grabbing them give back 40% of the recharge, shared between them (all 3: 40%)."],
+"nade",["Spare Pins","Grenades thrown within 5s of a drop deal +25% damage",C],"band","power/o",
+["Cook Off","Bags that expire unopened explode for 150 damage within 3m."],
+["Feed the Guns","A drop tops up Deployables within 5m (anyone's): turrets get +10s, walls repair 100 HP.","Deployable"],
+"nade",LIFE,
+["Armory","Every third drop includes a weapon crate: whoever grabs it gets a Thumper launcher in place of the gun in hand for 20s."],
+// right lane: support, toward Logistics
+"greed",["Fair Share","Ammo you pick up is shared: allies within 8m get half of it too."],
+"band",LIFE,"vigor/o","hands",
+["Bait Bag","Your bags pull in zombies within 8m (unless a player is within 3m of them), and zombies within 4m of a bag take +20% damage."],
+"greed",["Rationing","Allies who grab your bag heal 10 HP",C],"band",["Runner","+10% move speed for 4s after a drop",C],
+["Dead Drop","Downed allies can grab your bags: they get back up with 30 HP."],
+["Strike Package","Grabbing your bag takes 4s off the grabber's ability recharge.","Pickup"],
+"greed",["Thrifty","Grabbing your own bag gives back 10% of the recharge",C],
+["Supply Chain","Every drop also puts a bag at each ally's feet, wherever they are on the map."],
+// centre
+"focus","nade","greed",LIFE,
+["Quartermaster's Cut","When an ally grabs your bag, you earn 50 points and they get +10% weapon damage for 10s."],
+["Air Drop","Bags land around your crosshair, up to 30m away, instead of around you."],
+["Pack Mule","No bags: you carry the supplies. You and allies within 5m regain 3% reserve ammo per second, and Ability gives you and every ally within 8m a full restock."],
+"band",["Cheer","Allies within 6m of you reload 5% faster",C],
+["Morale","Allies within 6m of you get +10% reload speed and fire rate."],"focus",
+["Bulk Order","Every player can grab each bag once, instead of the first grab using it up."]]},
+{k:"dc",name:"Doc",skill:"Healing Field",lean:"Team",col:"#eeeae0",nodes:[
+["Healing Field","Heal allies within 5m for 70 and instantly revive any downed ally in range, then leave a 5m field for 7s that heals 10 HP/s and burns zombies for 18/s. 33s recharge. Built in: revive teammates twice as fast. Look: white coat and red-cross cap."],POT,
+["Sanctuary","Cast heals 85 instead of 70 and makes everyone in range invulnerable for 1.5s."],
+["Overflow","Your healing beyond full health becomes a shield, up to 50."],
+["Adrenaline","Anyone your heals reach (the field too) gets +20% move speed and fire rate for 5s."],
+// left lane: triage, toward Logistics
+"vamp",["Triage","Your heals are 50% stronger on anyone below 40% health."],
+POT,DUR,"crit/o","greed",
+["Leech Field","Zombies that die in your field heal everyone inside for 5."],
+DUR,["Bedside Manner","Healing an ally below 30% health also gives them a 15 shield",C],"vamp","hands/o",
+["Stim Pack","Your field puts out burning, and anyone inside it takes no damage from acid or fire pools."],
+["Combat Medic","Deployables inside your field (anyone's) are repaired 20 HP/s.","Deployable"],
+POT,["Quick Fix","Reviving someone inside your field is 25% faster",C],
+["Grand Field","Field radius +40%, and it lasts twice as long."],
+// right lane: self-reliance and protection, toward Fortitude
+"vigor",["Self-Care","Your heals restore 30% more to you, and you regenerate 2 HP/s more inside your own field."],
+"breath","focus","aegis","trigger/o",
+["Antiseptic","Field damage to zombies is doubled, and zombies inside are slowed 25%."],
+WIDE,["Sterile Zone","Zombies inside your field deal 10% less damage",C],"vigor","thick",
+["House Call","Revive downed allies from up to 8m away, as long as you can see them."],
+["Shared Remedy","You and allies standing in any other Zone (anyone's napalm, static or field) heal at half your field's rate.","Zone"],
+WIDE,["Lingering Care","Anyone in your field also regenerates 3 HP/s, and keeps it for 3s after leaving",C],
+["Lifeline","Tether to the most hurt ally within 12m (lowest share of health): they regenerate 4 HP/s and take 15% less damage."],
+// centre
+POT,DUR,WIDE,"focus",
+["Field Surgeon","Downed allies inside your field get back up on their own after 3s there."],
+["Thrown Field","The cast and the field land at your crosshair, up to 15m away. Look: bandolier of medkit canisters."],
+["Field Aura","The field stays on you as a moving aura for its whole duration. Look: glowing canister backpack."],
+POT,["Steady Hands","Revives are 15% faster",C],
+["Second Wind","Allies you revive come back at full health with +30% move speed for 3s."],"vigor",
+["Miracle","Once per wave, an ally who would go down inside your field is revived on the spot instead."]]}];
+const BORD=[
+{name:"Engineering",nodes:[["Reinforced Frames","+15% HP for your Deployables"],["Quick Assembly","6% faster recharge for Deployable skills"],["Shock Plating","Zombies that hit your Deployables take 15 damage (+10% per wave) and are slowed 30% for 1s."],["Reinforced Frames","+15% HP for your Deployables"],["Scrap Recovery","When one of your Deployables is broken, gain a grenade and 20% of a charge back."]]},
+{name:"Electrical",nodes:[["Amplifier","+8% ability damage"],["Insulation","+20 shield that recharges after 5s without damage"],["Tesla Coil","Your ability's hits (turret shots, chain lightning) arc to one more zombie within 5m for 50% damage."],["Charged Rounds","+8% chance to deal double damage to stunned or slowed zombies",C],["Surge","Every fourth use of your ability deals double damage."]]},
+{name:"Ordnance",nodes:[["Wide Blasts","+10% area for your Strikes and Zones"],"nade",["Aftershock","1s after your ability lands, a smaller pulse hits the same spot for 30% damage: where Chain Lightning first hit (2.5m), or each Strike shell (70% of its size)."],["Concussive","Your explosions stun for 0.4s",C],["Cluster Grenades","Grenades throw out 3 bomblets that burst 2m away 0.4s later, each for 30% of the grenade's damage within 2m."]]},
+{name:"Munitions",nodes:[["Hollow Points","+6% weapon damage"],"band",["Hot Brass","Reloading an empty magazine gives +20% fire rate for 4s after the reload."],["Grenade Belt","+1 max grenade"],["Ammo Discipline","Every fourth shot costs no ammo."]]},
+{name:"Logistics",nodes:["greed","focus",["Care Package","Your bags and Zones also restore 15% ammo and 15 HP (a Zone once per ally)."],["Field Kit","Reviving an ally gives you both a 25 shield",C],["Field Dressing","Each time you use your ability, allies within 10m regain 10% of their health."]]},
+{name:"Fortitude",nodes:["vigor","thick",["Hold the Line","You and allies within 6m of you take 8% less damage."],"breath",["Last Stand","Once per run, get back up on your own when you go down."]]}];
+// END web data
+const mix=(a,b)=>"#"+[1,3,5].map(i=>Math.round((parseInt(a.substr(i,2),16)+parseInt(b.substr(i,2),16))/2).toString(16).padStart(2,"0")).join("");
+const res=c=>{if(typeof c==="string"){const[k,f]=c.split("/");return{name:MIN[k][0],desc:MIN[k][1],off:f==="o",cond:false,tag:"",kind:""}}
+  const f=c[2]||"";return{name:c[0],desc:c[1],off:f==="o",cond:f===C,tag:f&&f!=="o"&&f!==C?f:"",kind:c[3]||""}};
+const pol=(r,deg)=>{const a=deg*Math.PI/180;return[r*Math.cos(a),r*Math.sin(a)]};
+const esc=s=>String(s).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+
+const N=new Map(),E=[],problems=[];
+N.set("hub",{id:"hub",kind:"H",x:0,y:0,name:"Survivor",desc:"Everyone spawns here with guns only. Your first level-up picks one of the six starting skills around this node.",own:"hub",col:"#f2c14e",par:[]});
+SECT.forEach((s,i)=>{
+  s.th=-90+i*60;
+  if(s.nodes.length!==SLOTS.length)problems.push(`${s.name} has ${s.nodes.length} entries for ${SLOTS.length} slots`);
+  SLOTS.forEach(([slot,kind,r,a,par],j)=>{
+    const c=res(s.nodes[j]||["Missing","No content for slot "+slot]),[x,y]=pol(RAD(r),s.th+a*WEDGE);
+    N.set(s.k+"."+slot,{id:s.k+"."+slot,x,y,...c,kind:c.kind||kind,own:"S"+i,si:i,col:s.col,grp:kind==="S"?s.k+".sig":kind==="F"?s.k+".fork":"",par:slot==="root"?["hub"]:par.split(" ").map(p=>s.k+"."+p)});
+  });
+});
+BORD.forEach((b,i)=>{
+  const th=-90+i*60+30,L=SECT[i],R=SECT[(i+1)%6];b.th=th;b.col=mix(L.col,R.col);
+  BSLOTS.forEach(([slot,kind,r,bb,par],j)=>{
+    const c=res(b.nodes[j]),[x,y]=pol(RAD(r),th+bb*BSPREAD);
+    N.set("b"+i+"."+slot,{id:"b"+i+"."+slot,x,y,...c,kind:c.kind||kind,own:"B"+i,bi:i,col:b.col,grp:"",par:par.split(" ").map(p=>p[0]==="<"?L.k+"."+p.slice(1):p[0]===">"?R.k+"."+p.slice(1):"b"+i+"."+p)});
+  });
+});
+const nodes=[...N.values()],adj=new Map(nodes.map(n=>[n.id,[]]));
+nodes.forEach(n=>n.par.forEach(p=>{E.push([p,n.id]);adj.get(p).push(n.id);adj.get(n.id).push(p)}));
+// Rule check: no two big nodes (notable, signature, sidegrade, capstone) may touch.
+E.forEach(([a,b])=>{const A=N.get(a),B=N.get(b);if(BIG.has(A.kind)&&BIG.has(B.kind))problems.push(`${A.name} touches ${B.name}`)});
+const SECTN=SECT.map((s,i)=>nodes.filter(n=>n.own==="S"+i).length);
+
+// ---------- draw
+const svg=document.getElementById("web");
+const wedge=(r0,r1,a0,a1)=>{const[p,q]=pol(r0,a0),[u,v]=pol(r1,a0),[w,z]=pol(r1,a1),[s,t]=pol(r0,a1);return`M${p} ${q}L${u} ${v}A${r1} ${r1} 0 0 1 ${w} ${z}L${s} ${t}A${r0} ${r0} 0 0 0 ${p} ${q}Z`};
+const f1=v=>v.toFixed(1);
+const GREY="#a39a8f"; // plain minors are grey so the big nodes and conditional minors stand out; edges keep the sector colour
+const shape=n=>{
+  const s=SZ[n.kind],X=n.x,Y=n.y;let b;
+  if(n.kind==="S")b=`<polygon class="b" points="${f1(X)},${f1(Y-s)} ${f1(X+s)},${f1(Y)} ${f1(X)},${f1(Y+s)} ${f1(X-s)},${f1(Y)}"/>`;
+  else if(n.kind==="F")b=`<rect class="b" x="${f1(X-s)}" y="${f1(Y-s)}" width="${2*s}" height="${2*s}" rx="3"/>`;
+  else b=`<circle class="b" cx="${f1(X)}" cy="${f1(Y)}" r="${s}"/>`;
+  const ex=(n.kind==="C"||n.kind==="R"||n.kind==="H")?`<circle class="b2" cx="${f1(X)}" cy="${f1(Y)}" r="${s-5}"/>`:"";
+  const tg=n.tag?`<circle class="tg" cx="${f1(X)}" cy="${f1(Y)}" r="${s+5}"/>`:"";
+  const cd=n.cond?`<circle class="cd" cx="${f1(X)}" cy="${f1(Y)}" r="2.6"/>`:"";
+  return`<g class="n k${n.kind}${n.off?" off":""}" data-id="${n.id}" style="--c:${n.kind==="M"&&!n.cond?GREY:n.col}"><circle class="hit" cx="${f1(X)}" cy="${f1(Y)}" r="${Math.max(s+6,13)}"/>${b}${ex}${tg}${cd}</g>`;
+};
+let h=`<g id="rot"><g>${[2,4,6,8,10,12].map(r=>`<circle class="ring" r="${RAD(r)}"/>`).join("")}</g>`;
+h+=`<g id="wedges">${SECT.map((s,i)=>`<path class="wd" data-s="${i}" style="--c:${s.col}" d="${wedge(RAD(.55),RAD(12.8),s.th-WEDGE-2,s.th+WEDGE+2)}"/>`).join("")}${BORD.map((b,i)=>`<path class="wd" data-b="${i}" style="--c:${b.col}" d="${wedge(RAD(5.4),RAD(12.8),b.th-BSPREAD-2,b.th+BSPREAD+2)}"/>`).join("")}</g>`;
+h+=`<g id="edges">${E.map(([a,b],i)=>{const A=N.get(a),B=N.get(b);return`<line class="e" data-i="${i}" style="--c:${B.col}" x1="${f1(A.x)}" y1="${f1(A.y)}" x2="${f1(B.x)}" y2="${f1(B.y)}"/>`}).join("")}</g>`;
+h+=`<g id="nodes">${nodes.map(shape).join("")}</g></g>`;
+h+=`<g id="labels">${nodes.filter(n=>n.kind!=="M").map(n=>`<text data-id="${n.id}" x="${f1(n.x)}" y="${f1(n.y+SZ[n.kind])}" dy="1.15em">${esc(n.name)}</text>`).join("")}</g>`;
+h+=`<g id="names">${SECT.map(s=>{const[x,y]=pol(RAD(13.4),s.th);return`<text x="${f1(x)}" y="${f1(y)}" style="fill:${s.col}">${esc(s.name)}<tspan class="sk" x="${f1(x)}" dy="1.05em" font-size="0.72em">${esc(s.skill)}</tspan></text>`}).join("")}</g>`;
+h+=`<g id="bnames">${BORD.map(b=>{const[x,y]=pol(RAD(13),b.th);return`<text x="${f1(x)}" y="${f1(y)}" style="fill:${b.col}">${esc(b.name)}</text>`}).join("")}</g>`;
+svg.innerHTML=h;
+const gEl=new Map([...svg.querySelectorAll(".n")].map(g=>[g.dataset.id,g]));
+const lEl=new Map([...svg.querySelectorAll("#labels text")].map(t=>[t.dataset.id,t]));
+const eEl=[...svg.querySelectorAll(".e")];
+const wEl=[...svg.querySelectorAll(".wd")];
+const labelsG=svg.querySelector("#labels"),namesG=svg.querySelector("#names"),bnamesG=svg.querySelector("#bnames"),rotG=svg.querySelector("#rot");
+// The in-game view turns the web so your sector points straight up. Shapes rotate as a group; text is re-placed so it stays upright.
+let rot=0;
+const rp=(x,y)=>{const a=rot*Math.PI/180,c=Math.cos(a),s=Math.sin(a);return[x*c-y*s,x*s+y*c]};
+const nameAt=i=>pol(RAD(13.4),SECT[i].th+rot),bnameAt=i=>pol(RAD(13),BORD[i].th+rot);
+function applyRot(){
+  rotG.setAttribute("transform",`rotate(${rot})`);
+  lEl.forEach((t,id)=>{const n=N.get(id),[x,y]=rp(n.x,n.y);t.setAttribute("x",f1(x));t.setAttribute("y",f1(y+SZ[n.kind]))});
+  [...namesG.children].forEach((t,i)=>{const[x,y]=nameAt(i);t.setAttribute("x",f1(x));t.setAttribute("y",f1(y));t.querySelector("tspan").setAttribute("x",f1(x))});
+  [...bnamesG.children].forEach((t,i)=>{const[x,y]=bnameAt(i);t.setAttribute("x",f1(x));t.setAttribute("y",f1(y))});
+}
+const chk=document.getElementById("check");
+if(problems.length){chk.textContent="Rule check: "+problems.join("; ");chk.classList.add("bad");console.warn(problems)}
+else chk.textContent="Rule check passed: no big nodes touch.";
+
+// ---------- state
+let alloc=new Set(["hub"]),root=null,points=24,sel=null,hover=null,hist=[],example=false,ring=false;
+const spent=()=>alloc.size-1,left=()=>points-spent();
+const ownOk=n=>root!==null&&(n.own==="S"+root||n.own==="B"+root||n.own==="B"+((root+5)%6));
+// In-game view: before the first pick only the hub and the six starting skills show; after it, only your sector and its two border clusters.
+const visible=n=>ring||n.kind==="H"||(root===null?n.kind==="R":ownOk(n));
+const myBorder=i=>root!==null&&(i===root||i===(root+5)%6);
+const taken=n=>n.grp?nodes.find(m=>m.grp===n.grp&&m!==n&&alloc.has(m.id)):null;
+const touches=n=>adj.get(n.id).some(id=>alloc.has(id));
+const canRefund=n=>{
+  if(n.kind==="H")return false;
+  const s=new Set(alloc);s.delete(n.id);const seen=new Set(["hub"]),q=["hub"];
+  while(q.length){const c=q.pop();for(const d of adj.get(c))if(s.has(d)&&!seen.has(d)){seen.add(d);q.push(d)}}
+  return seen.size===s.size;
+};
+function state(n){
+  if(n.kind==="H")return{c:"on",t:"Where every run starts"};
+  if(alloc.has(n.id))return canRefund(n)?{c:"on",t:"Taken · click again to refund"}:{c:"on",t:"Taken · other nodes depend on it"};
+  if(n.kind==="R"){if(root!==null)return{c:"lock",t:"Locked: you started as "+SECT[root].name};return left()>0?{c:"reach",t:"Pick as your starting skill · 1 point"}:{c:"no",t:"Out of points"}}
+  if(root===null)return{c:"no",t:"Pick a starting skill first"};
+  if(!ownOk(n))return{c:"lock",t:"Locked: outside "+SECT[root].name+"'s sector"};
+  const t=taken(n);if(t)return{c:"lock",t:"Locked: you took "+t.name};
+  if(!touches(n))return{c:"no",t:"Not connected yet: take a neighbouring node first"};
+  if(left()<=0)return{c:"no",t:"Out of points"};
+  return{c:"reach",t:"Reachable · 1 point"};
+}
+const ownerText=n=>n.si!==undefined?SECT[n.si].name:n.bi!==undefined?BORD[n.bi].name+" border, "+SECT[n.bi].name+" and "+SECT[(n.bi+1)%6].name:"Hub";
+
+function act(id){
+  const n=N.get(id),st=state(n);
+  if(st.c==="on"&&n.kind!=="H"&&canRefund(n)){hist.push([...alloc]);alloc.delete(id);if(n.kind==="R")root=null}
+  else if(st.c==="reach"){hist.push([...alloc]);alloc.add(id);if(n.kind==="R")root=n.si}
+  else return;
+  example=false;refresh();save();
+  if(n.kind==="R")setTimeout(()=>go(ring&&root!==null?sectorBox(root):fitBox()),60);
+}
+function refresh(){
+  const S=new Map(nodes.map(n=>[n.id,state(n)]));
+  nodes.forEach(n=>{
+    const st=S.get(n.id),g=gEl.get(n.id);
+    g.setAttribute("class",`n k${n.kind}${n.off?" off":""} ${st.c}${sel===n.id?" sel":""}`);
+    const vis=visible(n);g.classList.toggle("gone",!vis);
+    const l=lEl.get(n.id);if(l)l.classList.toggle("show",vis&&(st.c==="on"||st.c==="reach"||n.kind==="C"||n.kind==="R"||sel===n.id||hover===n.id));
+  });
+  E.forEach(([a,b],i)=>{
+    const A=alloc.has(a),B=alloc.has(b),sa=S.get(a).c,sb=S.get(b).c;
+    eEl[i].setAttribute("class","e"+(A&&B?" on":(A&&sb==="reach")||(B&&sa==="reach")?" reach":"")+(sa==="lock"||sb==="lock"?" lock":"")+(visible(N.get(a))&&visible(N.get(b))?"":" gone"));
+  });
+  wEl.forEach(w=>{const s=w.dataset.s,b=w.dataset.b;let c="wd";
+    const mine=root!==null&&(s!==undefined?+s===root:myBorder(+b));
+    if(root!==null)c+=mine?" mine":" dim";
+    if(!ring&&!mine)c+=" gone";
+    w.setAttribute("class",c)});
+  [...namesG.children].forEach((t,i)=>t.classList.toggle("gone",!ring&&i!==root));
+  [...bnamesG.children].forEach((t,i)=>t.classList.toggle("gone",!ring&&!myBorder(i)));
+  svg.querySelectorAll(".ring").forEach(c=>c.classList.toggle("gone",!ring));
+  const want=ring||root===null?0:-90-SECT[root].th;if(want!==rot){rot=want;applyRot()}
+  const vr=document.getElementById("vRing");vr.setAttribute("aria-pressed",ring?"true":"false");
+  svg.setAttribute("aria-label",ring?"Radial skill web with six skill sectors":root===null?"The six starting skills":SECT[root].name+"'s sector of the skill web");
+  const o=document.getElementById("ptsOut");o.textContent=spent()+" / "+points;o.classList.toggle("over",left()<0);
+  document.getElementById("undo").disabled=!hist.length;
+  document.querySelectorAll(".presets button").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.p===points?"true":"false"));
+  renderDetail(S);renderBuild();
+}
+function renderDetail(S){
+  const n=N.get(hover||sel||"hub"),st=S?S.get(n.id):state(n);
+  document.getElementById("dk").textContent=(n.kind==="M"&&n.cond?"Conditional minor":KIND[n.kind])+" · "+ownerText(n);
+  document.getElementById("dn").textContent=n.name;
+  document.getElementById("dd").textContent=n.desc;
+  const chips=[];
+  if(n.kind==="R")chips.push("Leans: "+SECT[n.si].lean);
+  if(n.tag)chips.push("Combo · reacts to "+n.tag);
+  if(n.off)chips.push("Off-theme");
+  document.getElementById("dc").innerHTML=chips.map(c=>`<span class="chip">${esc(c)}</span>`).join("");
+  const s=document.getElementById("ds");s.textContent=st.t;s.className="status "+st.c;
+  const b=document.getElementById("dact");b.dataset.id=n.id;
+  b.hidden=!(st.c==="reach"||(st.c==="on"&&n.kind!=="H"&&canRefund(n)));
+  b.textContent=st.c==="on"?"Refund this node":"Take this node";
+}
+function buildData(){
+  const got=nodes.filter(n=>alloc.has(n.id)&&n.kind!=="H");
+  const pick=k=>got.filter(n=>n.kind===k);
+  const tally={};pick("M").forEach(n=>tally[n.name]=(tally[n.name]||0)+1);
+  return{got,R:pick("R")[0],S:pick("S")[0],F:pick("F")[0],N:pick("N"),C:pick("C"),tally};
+}
+function renderBuild(){
+  const d=buildData(),sum=document.getElementById("bsum"),list=document.getElementById("blist");
+  if(!d.R){sum.textContent="No starting skill yet. Click one of the six large nodes around the centre.";list.innerHTML="";return}
+  const s=SECT[root],tot=SECTN[root],mine=d.got.filter(n=>n.own==="S"+root).length,bor=d.got.filter(n=>n.bi!==undefined).length;
+  sum.textContent=`${spent()} of ${points} points spent · ${mine} of ${tot} ${s.name} nodes (${Math.round(mine/tot*100)}%)${bor?` · ${bor} border`:""}`;
+  const li=n=>`<li>${esc(n.name)}${n.bi!==undefined?` <span class="muted">· ${esc(BORD[n.bi].name)}</span>`:""}${n.tag?` <span class="muted">· combo</span>`:""}</li>`;
+  const stats=Object.entries(d.tally).map(([k,v])=>esc(k)+(v>1?" ×"+v:"")).join(", ");
+  list.innerHTML=`<h3><span class="swatch" style="background:${s.col}"></span>${esc(s.name)}: ${esc(s.skill)}</h3>
+  <h3>Signature</h3><p class="muted" style="margin:0">${d.S?esc(d.S.name):"Not chosen yet"}</p>
+  <h3>Sidegrade</h3><p class="muted" style="margin:0">${d.F?esc(d.F.name):"Not chosen yet"}</p>
+  <h3>Notables and capstones</h3>${d.N.length+d.C.length?`<ul class="bl">${[...d.C,...d.N].map(li).join("")}</ul>`:`<p class="muted" style="margin:0">None yet</p>`}
+  <h3>Minors</h3><p class="muted" style="margin:0">${stats||"None yet"}</p>`;
+}
+
+// ---------- view
+let vb={x:-670,y:-670,w:1340,h:1340},k=1;
+const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+function setVB(){
+  svg.setAttribute("viewBox",`${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+  const W=svg.clientWidth||1,H=svg.clientHeight||1;k=Math.max(vb.w/W,vb.h/H);
+  labelsG.setAttribute("font-size",(12.5*k).toFixed(2));labelsG.setAttribute("stroke-width",(3.5*k).toFixed(2));
+  const sm=W<600?.8:1;namesG.setAttribute("font-size",(17*k*sm).toFixed(2));bnamesG.setAttribute("font-size",(12*k*sm).toFixed(2));
+  svg.classList.toggle("zoomed",k<1.5);
+}
+function go(t){
+  if(reduce){vb={...t};setVB();return}
+  const f={...vb},t0=performance.now();
+  const step=now=>{const p=Math.min(1,(now-t0)/300),e=1-(1-p)**3;vb={x:f.x+(t.x-f.x)*e,y:f.y+(t.y-f.y)*e,w:f.w+(t.w-f.w)*e,h:f.h+(t.h-f.h)*e};setVB();if(p<1)requestAnimationFrame(step)};
+  requestAnimationFrame(step);
+}
+function sectorBox(i){
+  const ns=nodes.filter(n=>n.own==="S"+i||n.own==="B"+i||n.own==="B"+((i+5)%6));
+  const x0=Math.min(...ns.map(n=>n.x)),x1=Math.max(...ns.map(n=>n.x)),y0=Math.min(...ns.map(n=>n.y)),y1=Math.max(...ns.map(n=>n.y));
+  const pad=40,w=Math.max(x1-x0,y1-y0)+pad*2,cx=(x0+x1)/2,cy=(y0+y1)/2;
+  return{x:cx-w/2,y:cy-w/2,w,h:w};
+}
+const allBox=()=>{const r=(svg.clientWidth||800)<600?730:670;return{x:-r,y:-r,w:2*r,h:2*r}};
+// Fit whatever the current view shows: the whole ring, the six starting skills, or your sector plus the hub.
+function fitBox(){
+  if(ring)return allBox();
+  const pts=nodes.filter(visible).map(n=>rp(n.x,n.y));
+  if(root!==null){pts.push(nameAt(root));BORD.forEach((b,i)=>{if(myBorder(i))pts.push(bnameAt(i))})}
+  const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+  const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys)-20,y1=Math.max(...ys)+30;
+  const pad=root===null?70:45,w=Math.max(380,x1-x0+pad*2,y1-y0+pad*2),cx=(x0+x1)/2,cy=(y0+y1)/2;
+  return{x:cx-w/2,y:cy-w/2,w,h:w};
+}
+const toSvg=(cx,cy)=>{const m=svg.getScreenCTM();if(!m)return{x:0,y:0};const p=new DOMPoint(cx,cy).matrixTransform(m.inverse());return{x:p.x,y:p.y}};
+function zoomAt(p,f){const w=Math.min(1550,Math.max(200,vb.w*f)),s=w/vb.w;vb={x:p.x-(p.x-vb.x)*s,y:p.y-(p.y-vb.y)*s,w,h:vb.h*s};setVB()}
+const center=()=>({x:vb.x+vb.w/2,y:vb.y+vb.h/2});
+
+const ptrs=new Map();let drag=null,pinch=null,moved=false,downId=null;
+svg.addEventListener("pointerdown",e=>{
+  const g=e.target.closest(".n");downId=g?g.dataset.id:null;
+  try{svg.setPointerCapture(e.pointerId)}catch(_){}
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptrs.size===1){drag={x:e.clientX,y:e.clientY,vb:{...vb}};moved=false}
+  else if(ptrs.size===2){const[a,b]=[...ptrs.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y)||1,vb:{...vb},m:toSvg((a.x+b.x)/2,(a.y+b.y)/2)};drag=null;moved=true}
+});
+svg.addEventListener("pointermove",e=>{
+  if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pinch&&ptrs.size===2){const[a,b]=[...ptrs.values()],d=Math.hypot(a.x-b.x,a.y-b.y)||1;const w=Math.min(1550,Math.max(200,pinch.vb.w*pinch.d/d)),s=w/pinch.vb.w;vb={x:pinch.m.x-(pinch.m.x-pinch.vb.x)*s,y:pinch.m.y-(pinch.m.y-pinch.vb.y)*s,w,h:pinch.vb.h*s};setVB();return}
+  if(drag){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(!moved&&Math.hypot(dx,dy)>6){moved=true;svg.classList.add("drag")}
+    if(moved){vb.x=drag.vb.x-dx*k;vb.y=drag.vb.y-dy*k;setVB()}}
+});
+const up=e=>{
+  ptrs.delete(e.pointerId);
+  if(ptrs.size===0){
+    if(!moved&&downId&&e.type==="pointerup"){
+      if(e.pointerType==="mouse"){sel=downId;act(downId);refresh()}
+      else if(sel===downId)act(downId);
+      else{sel=downId;refresh()}
+    }
+    drag=null;pinch=null;svg.classList.remove("drag");
+  }
+  if(ptrs.size<2)pinch=null;
+};
+svg.addEventListener("pointerup",up);svg.addEventListener("pointercancel",up);
+svg.addEventListener("pointerover",e=>{if(e.pointerType!=="mouse"||drag&&moved)return;const g=e.target.closest(".n");if(g&&hover!==g.dataset.id){hover=g.dataset.id;refresh()}});
+svg.addEventListener("pointerout",e=>{if(e.pointerType!=="mouse")return;const g=e.target.closest(".n");if(g&&hover===g.dataset.id&&!(e.relatedTarget&&g.contains(e.relatedTarget))){hover=null;refresh()}});
+svg.addEventListener("wheel",e=>{e.preventDefault();zoomAt(toSvg(e.clientX,e.clientY),Math.exp(e.deltaY*.0015))},{passive:false});
+const svgRO=new ResizeObserver(setVB);svgRO.observe(svg);
+
+document.getElementById("zAll").onclick=()=>go(fitBox());
+document.getElementById("vRing").onclick=()=>{ring=!ring;refresh();save();go(fitBox())};
+document.getElementById("zIn").onclick=()=>{const c=center();zoomAt(c,.75)};
+document.getElementById("zOut").onclick=()=>{const c=center();zoomAt(c,1.33)};
+document.getElementById("dact").onclick=e=>{const id=e.currentTarget.dataset.id;if(id){sel=id;act(id)}};
+const ptsIn=document.getElementById("pts");
+const setPoints=p=>{points=p;ptsIn.value=p;refresh();save()};
+ptsIn.addEventListener("input",()=>setPoints(+ptsIn.value));
+document.querySelectorAll(".presets button").forEach(b=>b.onclick=()=>setPoints(+b.dataset.p));
+document.getElementById("undo").onclick=()=>{if(!hist.length)return;const was=root;alloc=new Set(hist.pop());const r=nodes.find(n=>n.kind==="R"&&alloc.has(n.id));root=r?r.si:null;example=false;refresh();save();if(root!==was&&!ring)go(fitBox())};
+document.getElementById("reset").onclick=()=>{hist.push([...alloc]);alloc=new Set(["hub"]);root=null;sel=null;example=false;refresh();save();go(fitBox())};
+document.getElementById("copy").onclick=async e=>{
+  const d=buildData(),b=e.currentTarget;
+  if(!d.R){b.textContent="Nothing to copy yet";setTimeout(()=>b.textContent="Copy build",1500);return}
+  const s=SECT[root],lines=[`${s.name}: ${s.skill} (${spent()} of ${points} points)`,`Signature: ${d.S?d.S.name:"none"}`,`Sidegrade: ${d.F?d.F.name:"none"}`,`Notables and capstones: ${[...d.C,...d.N].map(n=>n.name).join(", ")||"none"}`,`Minors: ${Object.entries(d.tally).map(([k,v])=>k+(v>1?" x"+v:"")).join(", ")||"none"}`];
+  try{await navigator.clipboard.writeText(lines.join("\n"));b.textContent="Copied"}catch(_){b.textContent="Copy blocked here"}
+  setTimeout(()=>b.textContent="Copy build",1500);
+};
+document.getElementById("legend").innerHTML=[["R","Starting skill"],["N","Notable"],["M","Minor"],["D","Conditional minor"],["S","Signature choice"],["F","Sidegrade fork"],["C","Capstone"],["T","Combo (reacts to a tag)"],["O","Off-theme minor"]].map(([t,l])=>{
+  const c=t==="M"||t==="O"?"#8a8178":"#b8862e";let s;
+  if(t==="S")s=`<polygon points="13,3 23,13 13,23 3,13" fill="#3b2a1e" stroke="${c}" stroke-width="2"/>`;
+  else if(t==="F")s=`<rect x="5" y="5" width="16" height="16" rx="3" fill="#3b2a1e" stroke="${c}" stroke-width="2"/>`;
+  else if(t==="T")s=`<circle cx="13" cy="13" r="7" fill="#3b2a1e" stroke="${c}" stroke-width="2"/><circle cx="13" cy="13" r="11" fill="none" stroke="${c}" stroke-dasharray="2 3"/>`;
+  else if(t==="O")s=`<circle cx="13" cy="13" r="6" fill="#3b2a1e" stroke="${c}" stroke-width="2" stroke-dasharray="3 3"/>`;
+  else if(t==="D")s=`<circle cx="13" cy="13" r="6" fill="#3b2a1e" stroke="${c}" stroke-width="2"/><circle cx="13" cy="13" r="2.4" fill="${c}"/>`;
+  else{const r={R:11,N:8,M:5,C:11}[t];s=`<circle cx="13" cy="13" r="${r}" fill="#3b2a1e" stroke="${c}" stroke-width="2"/>`+(t==="C"||t==="R"?`<circle cx="13" cy="13" r="${r-4}" fill="none" stroke="${c}"/>`:"")}
+  return`<div><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">${s}</svg>${l}</div>`}).join("");
+
+// ---------- persistence (v2: the skeleton changed, so v1 saves are ignored)
+const KEY="dg-skillweb-v2";
+function save(){try{localStorage.setItem(KEY,JSON.stringify({a:[...alloc],p:points,ring}))}catch(_){}}
+function load(d){
+  if(!d||!Array.isArray(d.a))return false;
+  alloc=new Set(["hub",...d.a.filter(id=>N.has(id))]);
+  const r=nodes.find(n=>n.kind==="R"&&alloc.has(n.id));root=r?r.si:null;
+  if(typeof d.p==="number")points=d.p;ring=d.ring===true;return true;
+}
+// Every launch starts with an empty web. Only the points budget and the Whole ring setting are remembered;
+// a live reload while editing (hot data) keeps the build in progress.
+function start(d){
+  if(!load(d)){
+    let stored=null;try{stored=JSON.parse(localStorage.getItem(KEY)||"null")}catch(_){}
+    if(stored){if(typeof stored.p==="number")points=stored.p;ring=stored.ring===true}
+  }
+  ptsIn.value=points;refresh();vb=fitBox();setVB();
+}
+window.claude?.hot?.snapshot?.(()=>({a:[...alloc],p:points,ring}));
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+}
+</script>
+</body>
+</html>

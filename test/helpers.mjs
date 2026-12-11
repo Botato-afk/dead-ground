@@ -1,0 +1,67 @@
+// Shared setup, stepping and PASS / FAIL reporting for the headless Node tests.
+import { Game } from '../dist/sim.mjs';
+
+export { nearestZombie, pct, avg } from '../src/harness/util.mjs';
+
+export const DT = 1 / 60;
+export const CHARS = ['brick', 'sparks', 'doc', 'rook', 'volt', 'mags'];
+
+let failures = 0;
+// one `PASS text` / `FAIL text` line
+export function result(ok, text) {
+  if (!ok) failures++;
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${text}`);
+}
+// check(name, ok, info) prints `PASS name (info)`; gap is what goes before the bracket
+export const checker = (gap = ' ') => (name, ok, info = '') => result(ok, `${name}${info ? `${gap}(${info})` : ''}`);
+export const check = checker();
+// the summary line, and a non-zero exit code if anything failed
+export function done() {
+  console.log(failures ? `${failures} FAILED` : 'ALL PASSED');
+  process.exit(failures ? 1 : 0);
+}
+
+// a Game with one player per char (ids 0..n-1), each starting with that skill already taken
+// (null: a plain survivor who hasn't levelled up yet). points: spare web points, a number or one
+// per player. names: a list or (i) => name, or none (the sim's default). quiet: round 5 with no
+// waves coming.
+export function makeGame({ mapId = 1, mode = 'endless', seed, chars = ['brick'], points = 0, names, unlockedMap = 5, quiet = false } = {}) {
+  const players = chars.map((skill, id) => ({
+    id,
+    name: typeof names === 'function' ? names(id) : names && names[id],
+    skill,
+    points: Array.isArray(points) ? points[id] : points,
+  }));
+  const g = new Game({ mapId, mode, seed, players, unlockedMap });
+  if (quiet) {
+    g.wave = 5;
+    g.waveT = 1e9;
+  }
+  return g;
+}
+
+export const idle = (p, extra = {}) => ({ mx: 0, mz: 0, ax: p.x + 5, az: p.z, fire: false, sprint: false, use: false, acts: {}, ...extra });
+
+// Steps the sim: each tick sets every player's input(p, i), updates and drains the events. Runs for
+// `ticks`, or while i < seconds / DT, and stops early once until() holds (checked before each tick).
+// Cheats are opt-in: ammo refills the gun in hand (reserve 999), keepAlive tops up the living.
+// before(i) runs at the start of a tick, onTick(i, events) at its end. Returns all the events.
+export function tick(g, { ticks, seconds, input = (p) => idle(p), until, before, onTick, ammo = false, keepAlive = false } = {}) {
+  const n = ticks ?? seconds / DT, events = [];
+  for (let i = 0; i < n && !(until && until()); i++) {
+    if (before) before(i);
+    for (const p of g.players) {
+      if (keepAlive && p.state === 'alive') p.hp = p.maxHp;
+      if (ammo) {
+        const w = g.curWeapon(p);
+        if (w) w.reserve = 999;
+      }
+      g.setInput(p.id, input(p, i));
+    }
+    g.update(DT);
+    const ev = g.drainEvents();
+    if (onTick) onTick(i, ev);
+    events.push(...ev);
+  }
+  return events;
+}

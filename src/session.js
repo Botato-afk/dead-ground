@@ -9,11 +9,15 @@ import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { resolveBinds } from './keybinds.js';
 import { renderQuality } from './gfx.js';
+import { heldFromWire, modsFor } from './data/web.js';
+import { quickPickOffer } from './game/webfx.js';
+import { WebView } from './ui/webview.js';
 
 const STEP = 1 / 60;
 const SNAP_INTERVAL = 50; // ms
 const INPUT_INTERVAL = 33; // ms
-const DIGITS = { Digit1: 1, Digit2: 2, Digit3: 3, Numpad1: 1, Numpad2: 2, Numpad3: 3 };
+// 1-3 pick weapon slots or quick-pick cards; 4-6 only matter for the six starting skills
+const DIGITS = { Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5, Digit6: 6, Numpad1: 1, Numpad2: 2, Numpad3: 3, Numpad4: 4, Numpad5: 5, Numpad6: 6 };
 
 export class Session {
   constructor(app, opts) {
@@ -36,6 +40,15 @@ export class Session {
     this.localFireCd = 0; // client: predicted gunfire, so our own shots sound instantly
     this.localFireT = -1;
     this.stats = { maxWave: 0 };
+    // skill-web quick pick: the node ids on offer (empty = hidden), and the point count it was
+    // dismissed at with Esc (it comes back when another point arrives)
+    this.offer = [];
+    this.offerKey = '';
+    this.offerHiddenAt = -1;
+    this.webKey = '';
+    this.webMods = {};
+    this.held = new Set(['hub']);
+    this.webViewKey = '';
   }
 
   // controls rebound from the pause menu
@@ -43,6 +56,7 @@ export class Session {
     this.binds = resolveBinds(keys);
     this.input.setBinds(this.binds);
     this.hud.setKeys(this.binds);
+    this.web.setKeys(this.hud.keys);
   }
 
   start() {
@@ -70,8 +84,10 @@ export class Session {
     this.hud = new Hud(hudRoot);
     this.hud.setWorld(this.world, this.map);
     this.hud.onPick = (i) => this.pick(i);
+    this.web = new WebView(hudRoot, { onTake: (id) => this.takeNode(id) });
     this.binds = resolveBinds(this.app.profile.settings.keys);
     this.hud.setKeys(this.binds);
+    this.web.setKeys(this.hud.keys);
     this.input = new Input(window, this.binds);
     this.input.onWheel = (s) => (this.renderer.zoom = Math.max(0.65, Math.min(1.5, this.renderer.zoom + s * 0.08)));
     this.input.onKey = (e, code) => this.onKey(e, code);
@@ -106,8 +122,12 @@ export class Session {
   onKey(e, code) {
     const down = e.type === 'keydown';
     if (code === 'Escape' && down && !e.repeat) {
-      // Esc closes the big map first, then works as pause
-      if (this.hud.showMap) this.hud.showMap = false;
+      // Esc closes the skill web or the big map first, then sets the quick pick aside (the point
+      // stays banked), then works as pause
+      const me = this.snap && this.snap.P.find((p) => p.id === this.localId);
+      if (this.web.open) this.web.setOpen(false);
+      else if (this.hud.showMap) this.hud.showMap = false;
+      else if (this.offer.length && me) this.offerHiddenAt = me.wp;
       else this.app.togglePause();
       return true;
     }
@@ -116,14 +136,23 @@ export class Session {
       return true;
     }
     if (code === this.binds.map) {
-      if (down && !e.repeat) this.hud.showMap = !this.hud.showMap;
+      if (down && !e.repeat) {
+        this.hud.showMap = !this.hud.showMap;
+        if (this.hud.showMap) this.web.setOpen(false);
+      }
+      return true;
+    }
+    if (code === this.binds.skills) {
+      if (down && !e.repeat) {
+        this.web.setOpen(!this.web.open);
+        if (this.web.open) this.hud.showMap = false;
+      }
       return true;
     }
     const digit = DIGITS[code];
     if (digit && down && !e.repeat) {
-      const me = this.snap && this.snap.P.find((p) => p.id === this.localId);
-      if (me && me.chs) {
-        this.pick(digit);
+      if (this.offer.length && !this.web.open) {
+        if (digit <= this.offer.length) this.pick(digit);
         return true;
       }
       // the sim picks the slot against its own current weapon; checking the (older) snapshot here dropped presses
@@ -136,14 +165,55 @@ export class Session {
     return false;
   }
 
-  // choose level-up card 1..3
+  // take quick-pick card i (1-based)
   pick(i) {
-    if (this.role === 'client') this.pendingActs.pick = i;
+    const id = this.offer[i - 1];
+    if (id) this.takeNode(id);
+  }
+
+  // spend a point on a web node (quick pick or the web overlay)
+  takeNode(id) {
+    if (this.role === 'client') this.pendingActs.alloc = (this.pendingActs.alloc || []).concat(id);
     else {
       const p = this.game.players.find((q) => q.id === this.localId);
-      if (p) this.game.pickBoon(p, i - 1);
+      if (p) this.game.allocate(p, id);
     }
+    // hide the cards until a snapshot shows the pick landed, so a double press can't spend twice
+    this.offer = [];
+    this.pickedAt = { web: this.webKey, t: performance.now() };
     this.app.audio.play('perk');
+  }
+
+  // Rebuild the quick-pick offer and the local player's stat bonuses when the web changes.
+  updateWeb(me) {
+    if (!me || !me.wb) {
+      this.offer = [];
+      return;
+    }
+    const webKey = me.sk + ':' + me.wb.join(',');
+    if (webKey !== this.webKey) {
+      this.webKey = webKey;
+      this.held = heldFromWire(me.wb);
+      this.webMods = modsFor(me.sk, this.held);
+    }
+    // the web overlay redraws only when what it shows changes
+    if (webKey + ':' + me.wp !== this.webViewKey) {
+      this.webViewKey = webKey + ':' + me.wp;
+      this.web.update(this.held, me.sk || null, me.wp);
+    }
+    // waiting on a pick: until the web changes (or a second passes, if the host refused it)
+    if (this.pickedAt) {
+      if (this.pickedAt.web === webKey && performance.now() - this.pickedAt.t < 1000) return;
+      this.pickedAt = null;
+      this.offerKey = '';
+    }
+    // Esc set the offer aside: it stays away until another point arrives
+    if (this.offerHiddenAt >= 0 && me.wp > this.offerHiddenAt) this.offerHiddenAt = -1;
+    const show = me.wp > 0 && me.s !== 2 && this.offerHiddenAt < 0;
+    const key = show ? webKey + ':' + me.wp : '';
+    if (key === this.offerKey) return;
+    this.offerKey = key;
+    this.offer = show ? quickPickOffer(this.held, me.sk) : [];
   }
 
   setPaused(p) {
@@ -164,7 +234,8 @@ export class Session {
       if (s.E) this.clientEvents.push(...s.E);
       // structures + doors for local collision prediction
       this.sgrid.fill(0);
-      for (const st of s.S) for (const [x, z] of st.c) this.sgrid[z * this.world.W + x] = st.id;
+      // a Gatehouse gate is stored as -id: players pass, zombies don't
+      for (const st of s.S) st.c.forEach(([x, z], i) => (this.sgrid[z * this.world.W + x] = i === st.gt ? -st.id : st.id));
       for (const id of s.D) {
         const d = this.world.doors[id];
         if (d && !d.open) {
@@ -185,9 +256,8 @@ export class Session {
     if (this.role !== 'client') {
       const inp = this.input.sample(aim);
       this.game.setInput(this.localId, inp);
-      // solo: the world pauses while you pick a level-up card
-      const lp = this.role === 'solo' && this.game.players.find((q) => q.id === this.localId);
-      const choosing = lp && lp.choices.length > 0 && lp.state !== 'dead';
+      // solo: the world pauses while the skill-web quick pick or the web overlay is up
+      const choosing = this.role === 'solo' && (this.offer.length > 0 || this.web.open);
       let n = 0;
       if (!this.paused && !choosing) {
         this.acc += dt;
@@ -244,9 +314,12 @@ export class Session {
           else me.cw = this.cwPred.cw;
         }
         if (!this.pred || this.pred.tp !== me.tp || Math.hypot(this.pred.x - me.x, this.pred.z - me.z) > 6) {
-          this.pred = { x: me.x, z: me.z, tp: me.tp, perks: {}, char: me.c, moving: false };
+          this.pred = { x: me.x, z: me.z, tp: me.tp, perks: {}, mods: {}, moving: false, ally: true };
         }
         this.pred.perks = Object.fromEntries(me.pk.map((k) => [k, true]));
+        this.updateWeb(me);
+        this.pred.mods = this.webMods; // web speed bonuses, so prediction matches the host
+        this.pred.spdBuff = me.sb || 0; // Arc Leap
         if (me.s === 0) {
           const w = me.w[me.cw] || me.w[0];
           this.predictFire(inp, me, w, dt, now);
@@ -277,6 +350,8 @@ export class Session {
     }
     this.snap = snap;
     const me = snap.P.find((p) => p.id === this.localId);
+    this.updateWeb(me);
+    this.hud.offer = this.web.open ? [] : this.offer; // the overlay replaces the cards while it's open
     const pos = view.localPos || me;
     if (pos) {
       this.app.audio.listener.x = pos.x;
@@ -303,7 +378,7 @@ export class Session {
     const def = WEAPONS[w[0]];
     let rate = def.rate;
     if (me.pk.includes('rapid')) rate *= 1.33;
-    if (me.bo && me.bo.trigger) rate *= 1 + 0.08 * me.bo.trigger;
+    rate *= 1 + (this.webMods.fireRate || 0);
     this.localFireCd = 1 / rate;
     this.localFireT = now;
     this.app.audio.play(def.sound, this.pred.x, this.pred.z, 0.8);

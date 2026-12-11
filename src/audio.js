@@ -1,4 +1,5 @@
 import { Music } from './music.js';
+import { env, noiseBurst } from './synth.js';
 // Procedural sound effects + ambient music using WebAudio (no audio files).
 export class Audio {
   constructor() {
@@ -10,16 +11,14 @@ export class Audio {
 
   init() {
     if (this.ctx) return;
-    const AC = window.AudioContext || window.webkitAudioContext;
-    this.ctx = new AC();
+    this.ctx = new AudioContext();
     this.master = this.ctx.createGain();
     this.master.connect(this.ctx.destination);
     this.sfxBus = this.ctx.createGain();
-    this.sfxBus.connect(this.master);
     this.musicBus = this.ctx.createGain();
     this.musicBus.connect(this.master);
+    // effects go through a compressor
     const comp = this.ctx.createDynamicsCompressor();
-    this.sfxBus.disconnect();
     this.sfxBus.connect(comp);
     comp.connect(this.master);
     // shared noise buffer
@@ -47,27 +46,8 @@ export class Audio {
   }
 
   // ------------------------------------------------------------ primitives
-  env(gainNode, t, attack, peak, decay) {
-    const g = gainNode.gain;
-    g.setValueAtTime(0.0001, t);
-    g.exponentialRampToValueAtTime(Math.max(0.0002, peak), t + attack);
-    g.exponentialRampToValueAtTime(0.0001, t + attack + decay);
-  }
-
   noiseHit(out, t, { dur = 0.2, peak = 0.5, type = 'bandpass', freq = 1200, q = 1, freqEnd, attack = 0.002 }) {
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noise;
-    src.playbackRate.value = 0.8 + Math.random() * 0.4;
-    const f = this.ctx.createBiquadFilter();
-    f.type = type;
-    f.frequency.setValueAtTime(freq, t);
-    if (freqEnd) f.frequency.exponentialRampToValueAtTime(freqEnd, t + dur);
-    f.Q.value = q;
-    const g = this.ctx.createGain();
-    this.env(g, t, attack, peak, dur);
-    src.connect(f).connect(g).connect(out);
-    src.start(t, Math.random() * 1.5);
-    src.stop(t + dur + attack + 0.05);
+    noiseBurst(this.ctx, this.noise, out, t, { dur, peak, type, freq, q, freqEnd, timed: true, curve: 'exp', attack, rate: 0.8, spread: 0.4 });
   }
 
   tone(out, t, { type = 'sine', freq = 440, freqEnd, dur = 0.2, peak = 0.3, attack = 0.005, detune = 0 }) {
@@ -77,7 +57,7 @@ export class Audio {
     if (freqEnd) o.frequency.exponentialRampToValueAtTime(freqEnd, t + dur);
     o.detune.value = detune;
     const g = this.ctx.createGain();
-    this.env(g, t, attack, peak, dur);
+    env(g, t, attack, peak, dur);
     o.connect(g).connect(out);
     o.start(t);
     o.stop(t + attack + dur + 0.05);

@@ -104,7 +104,9 @@ export class FlowField {
         if (nx < 0 || nz < 0 || nx >= W || nz >= H) continue;
         const ni = nz * W + nx;
         if (grid[ni] !== 0) continue;
-        if (k >= 4 && (grid[cz * W + nx] !== 0 || grid[nz * W + cx] !== 0)) continue;
+        // no cutting a corner, of the map or of a structure: a zombie can't squeeze between two
+        // corners, and one stuck that way never swings at the wall beside it
+        if (k >= 4 && (grid[cz * W + nx] !== 0 || grid[nz * W + cx] !== 0 || sgrid[cz * W + nx] !== 0 || sgrid[nz * W + cx] !== 0)) continue;
         const narrow = (grid[ni - 1] !== 0 && grid[ni + 1] !== 0) || (grid[ni - W] !== 0 && grid[ni + W] !== 0);
         const nd = d + DC[k] + (sgrid[ni] !== 0 ? STRUCT_COST : 0) + (narrow ? NARROW_COST : 0);
         if (nd < dist[ni]) {
@@ -129,6 +131,7 @@ export class FlowField {
   // Unit direction toward lower distance, or null if no information.
   dirAt(x, z) {
     const { W, H, grid } = this.world;
+    const sgrid = this.sgrid; // structures as they stand now (walls built since the last field count)
     const cx = Math.floor(x), cz = Math.floor(z);
     if (cx < 0 || cz < 0 || cx >= W || cz >= H) return null;
     let best = this.dist[cz * W + cx];
@@ -137,6 +140,7 @@ export class FlowField {
       const nx = cx + DIRS[k][0], nz = cz + DIRS[k][1];
       if (nx < 0 || nz < 0 || nx >= W || nz >= H) continue;
       if (k >= 4 && (grid[cz * W + nx] !== 0 || grid[nz * W + cx] !== 0)) continue;
+      if (k >= 4 && sgrid && (sgrid[cz * W + nx] !== 0 || sgrid[nz * W + cx] !== 0)) continue;
       const d = this.dist[nz * W + nx];
       if (d < best) {
         best = d;

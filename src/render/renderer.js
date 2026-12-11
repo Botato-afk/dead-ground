@@ -3,7 +3,7 @@
 import { WEAPONS, RARITY, FORGE, FORGE2 } from '../data/weapons.js';
 import { ZOMBIES, PERKS, POWERUPS } from '../data/zombies.js';
 import { CONTAINERS } from '../data/loot.js';
-import { BOONS } from '../data/boons.js';
+import { NODES } from '../data/web.js';
 import { ZTYPES, WIDS } from '../game/sim.js';
 import { rayGrid } from '../game/physics.js';
 import { paintGround, PX } from './groundpaint.js';
@@ -68,7 +68,7 @@ export function measureRefresh() {
   };
   requestAnimationFrame(tick);
 }
-const OUT = 'rgba(40,30,30,0.85)';
+const OUT = S.OUT;
 // colours of the three upgrade cards on the Upgrade Machine's screen
 const SHOP_CARDS = ['#f0a83a', '#6fd36a', '#5ab8e8'];
 // floating callouts over a boss when it winds up a signature move
@@ -76,6 +76,15 @@ const BOSS_SHOUTS = {
   sweep: 'SCYTHE!', hook: 'HOOK!', bile: 'BILE!', devour: 'FEAST!', barrage: 'ARTILLERY!', rally: 'RALLY!',
   eggs: 'BROOD!', mirror: 'MIRROR!', drain: 'DRAIN!',
 };
+// lightning: n segments from (x1,z1) to (x2,z2), inner points jittered by up to j/2 each way
+function jagged(x1, z1, x2, z2, n, j) {
+  const pts = [];
+  for (let k = 0; k <= n; k++) {
+    const t = k / n, jk = k === 0 || k === n ? 0 : j;
+    pts.push([x1 + (x2 - x1) * t + (Math.random() - 0.5) * jk, z1 + (z2 - z1) * t + (Math.random() - 0.5) * jk]);
+  }
+  return pts;
+}
 
 export class Renderer {
   constructor(container) {
@@ -262,10 +271,6 @@ export class Renderer {
     };
   }
 
-  project(x, y, z) {
-    return { x: this.sx(x) / this.dpr, y: (this.sy(z) - y * K * this.u) / this.dpr, vis: true };
-  }
-
   // ---------------------------------------------------------------- effects api
   emit(x, z, h, vx, vz, vh, col, life, size, o = {}) {
     const pt = { x, z, h, vx, vz, vh, col, life, max: life, size, g: o.g ?? 0, drag: o.drag ?? 0, grow: o.grow ?? 0, glow: o.glow, shape: o.shape };
@@ -429,9 +434,14 @@ export class Renderer {
       o.moving = local ? view.localMoving : p.mv;
       o.p = p;
       // set alight by a Burner
-      if (p.bn && Math.random() < dt * 22) this.emit(o.x + (Math.random() - 0.5) * 0.5, o.z, 0.6 + Math.random(), 0, 0, 1.6, Math.random() < 0.5 ? '#ff8a2a' : '#ffd04a', 0.5, 0.18, { grow: -0.6, glow: true });
+      if (p.bn) this.emitBurning(o, dt);
     }
     for (const id of [...this.players.keys()]) if (!seen.has(id)) this.players.delete(id);
+  }
+
+  // rising embers over anything set alight
+  emitBurning(o, dt) {
+    if (Math.random() < dt * 22) this.emit(o.x + (Math.random() - 0.5) * 0.5, o.z, 0.6 + Math.random(), 0, 0, 1.6, Math.random() < 0.5 ? '#ff8a2a' : '#ffd04a', 0.5, 0.18, { grow: -0.6, glow: true });
   }
 
   syncZombies(snap, dt, k) {
@@ -466,7 +476,7 @@ export class Renderer {
       o.riseT = riseT;
       o.flags = flags;
       if (st === 0 && Math.random() < dt * 14) this.burst(o.x, o.z, 0.1, 2, ['#6a4a2a', '#4a3420', '#8a6a44'], 2.2, 0.6, 0.12, { g: 9, up: 1.2, spread: o.def.radius * 1.6 });
-      if (flags & 1 && Math.random() < dt * 22) this.emit(o.x + (Math.random() - 0.5) * 0.5, o.z, 0.6 + Math.random(), 0, 0, 1.6, Math.random() < 0.5 ? '#ff8a2a' : '#ffd04a', 0.5, 0.18, { grow: -0.6, glow: true });
+      if (flags & 1) this.emitBurning(o, dt);
       if (o.type === 'burner' && Math.random() < dt * 18) this.emit(o.x, o.z, 1.2, (Math.random() - 0.5), (Math.random() - 0.5), 1.4, '#ff7a2a', 0.5, 0.16, { glow: true });
       if (flags & 8 && Math.random() < dt * 25) this.emit(o.x + (Math.random() - 0.5), o.z, 1 + Math.random() * 2, 0, 0, 1.5, '#ff3020', 0.6, 0.2, { glow: true });
       if (flags & 16 && Math.random() < dt * 6) this.emit(o.x + (Math.random() - 0.5) * 0.6, o.z, 1.8, 0, 0, 1.2, '#ffd65a', 0.5, 0.1, { glow: true });
@@ -577,7 +587,7 @@ export class Renderer {
     for (const o of this.dying) if (inView(o.x, o.z)) list.push([o.z - 0.3, 5, o]);
     for (const it of snap.I) if (inView(it[2], it[3])) list.push([it[3], 6, it]);
     for (const s of snap.S) {
-      if (s.k === 'wall') for (const cell of s.c) list.push([cell[1] + 1, 7, { ...s, c: [cell] }]);
+      if (s.k === 'wall') s.c.forEach((cell, i) => list.push([cell[1] + 1, 7, { ...s, c: [cell], gt: i === s.gt ? 0 : -1 }]));
       else list.push([s.z + 0.5, 7, s]);
     }
     const bs = this.world.spots.box[snap.B[0]];
@@ -619,6 +629,8 @@ export class Renderer {
     }
     this.drawProjectiles(snap);
     if (snap.O.dr) this.drawDrone(snap.O.dr[0], snap.O.dr[1]);
+    for (const p of snap.P) if (p.gs !== undefined) this.drawGunship(this.players.get(p.id) || p, p.gs);
+    for (const p of snap.P) if (p.lt !== undefined) this.drawTether(this.players.get(p.id) || p, this.players.get(p.lt));
     this.drawEffects();
     this.drawLighting(snap, view);
     this.drawOverlayUI(snap, view);
@@ -712,7 +724,19 @@ export class Renderer {
         c.stroke();
         continue;
       }
-      const col = { acid: '#7ee04a', fire: '#ff7a2a', heal: '#5ef0a0', napalm: '#ff6a2a' }[kind] || '#ffffff';
+      if (kind === 'orb') {
+        // Ball Lightning: a crackling ball, its reach marked by a faint ring
+        S.circle(c, X, Y, R);
+        c.strokeStyle = `rgba(150,200,255,${0.35 * fade})`;
+        c.lineWidth = u * 0.06;
+        c.stroke();
+        this.glowAt(x, z, 2.2, '#8fd0ff', 0.6);
+        S.circle(c, X, Y - u * 0.9, u * (0.38 + Math.sin(this.time * 20) * 0.04));
+        S.fillStroke(c, '#e8f6ff', '#5ab0ff', u * 0.08);
+        if (Math.random() < 0.5) this.emit(x + (Math.random() - 0.5), z + (Math.random() - 0.5), 0.9, 0, 0, 1, '#b0e4ff', 0.25, 0.08, { glow: true });
+        continue;
+      }
+      const col = { acid: '#7ee04a', fire: '#ff7a2a', heal: '#5ef0a0', napalm: '#ff6a2a', rubble: '#8a7a68', static: '#7ac8ff' }[kind] || '#ffffff';
       if (kind === 'heal') {
         S.circle(c, X, Y, R);
         c.fillStyle = S.rgba(col, 0.15 * fade);
@@ -729,6 +753,7 @@ export class Renderer {
         c.fillStyle = S.rgba(col, (0.35 + Math.sin(this.time * 6 + x) * 0.08) * fade);
         c.fill();
         if ((kind === 'fire' || kind === 'napalm') && Math.random() < 0.6) this.emit(x + (Math.random() - 0.5) * r * 1.4, z + (Math.random() - 0.5) * r, 0, 0, 0, 1.8, Math.random() < 0.5 ? '#ff7a2a' : '#ffc84a', 0.45, 0.16, { grow: -0.6, glow: true });
+        if (kind === 'static' && Math.random() < 0.3) this.emit(x + (Math.random() - 0.5) * r * 1.4, z + (Math.random() - 0.5) * r, 0.1, 0, 0, 1.5, '#c0e8ff', 0.2, 0.07, { glow: true });
         if (kind === 'acid' && Math.random() < 0.15) this.emit(x + (Math.random() - 0.5) * r, z + (Math.random() - 0.5) * r, 0, 0, 0, 0.6, '#a8ff6a', 0.6, 0.08);
       }
     }
@@ -1573,15 +1598,7 @@ export class Renderer {
     const def = o.def;
     if (def.egg) {
       S.drawEgg(c, X, Y, u, this.time, o.seed, o.flags & 2);
-      if (o.hp < 1) {
-        const bw = u * 0.8, bh = u * 0.12, by = Y - u * 1.1;
-        S.rr(c, X - bw / 2, by, bw, bh, bh / 2);
-        c.fillStyle = 'rgba(20,10,10,0.7)';
-        c.fill();
-        S.rr(c, X - bw / 2, by, bw * Math.max(0, o.hp), bh, bh / 2);
-        c.fillStyle = '#8ad0ff';
-        c.fill();
-      }
+      if (o.hp < 1) S.hpBar(c, X - u * 0.4, Y - u * 1.1, u * 0.8, u * 0.12, o.hp, '#8ad0ff');
       return;
     }
     const look = o.look;
@@ -1626,14 +1643,8 @@ export class Renderer {
     }
     // HP bar for regular zombies once damaged
     if (!rising && o.hp < 1 && !def.boss && !def.clone) {
-      const bw = u * (def.miniboss ? 1.6 : 0.8), bh = u * 0.12;
-      const by = Y - u * 1.65 * sc - u * 0.1;
-      S.rr(c, X - bw / 2, by, bw, bh, bh / 2);
-      c.fillStyle = 'rgba(20,10,10,0.7)';
-      c.fill();
-      S.rr(c, X - bw / 2, by, bw * Math.max(0, o.hp), bh, bh / 2);
-      c.fillStyle = def.miniboss ? '#ff7a4a' : '#e2574c';
-      c.fill();
+      const bw = u * (def.miniboss ? 1.6 : 0.8);
+      S.hpBar(c, X - bw / 2, Y - u * 1.65 * sc - u * 0.1, bw, u * 0.12, o.hp, def.miniboss ? '#ff7a4a' : '#e2574c');
     }
   }
 
@@ -1726,6 +1737,29 @@ export class Renderer {
       c.arc(X, y - u * 0.28, u * 0.18, Math.PI, 0);
       c.stroke();
       this.label(x, z, 1.5, 'Supply Bag', '#ffd65a', 6);
+    } else if (kind === 'crate') {
+      // Armory: a wooden weapon crate with a launcher stencil
+      this.glowAt(x, z, 1.8, '#ffb04a', 0.35);
+      S.rr(c, X - u * 0.5, y - u * 0.36, u * 1.0, u * 0.6, u * 0.06);
+      S.fillStroke(c, '#9a6a3a', OUT, u * 0.05);
+      c.strokeStyle = '#6a4424';
+      c.lineWidth = u * 0.05;
+      c.beginPath();
+      c.moveTo(X - u * 0.5, y - u * 0.06);
+      c.lineTo(X + u * 0.5, y - u * 0.06);
+      c.stroke();
+      c.fillStyle = '#2e3036';
+      c.fillRect(X - u * 0.3, y - u * 0.26, u * 0.6, u * 0.1);
+      this.label(x, z, 1.5, 'Launcher', '#ffb04a', 6);
+    } else if (kind === 'scrap') {
+      // Salvage: a little heap of turret parts
+      this.glowAt(x, z, 1.2, '#9fdcff', 0.3);
+      S.circle(c, X, y, u * 0.2);
+      S.fillStroke(c, '#8a929a', OUT, u * 0.04);
+      c.fillStyle = '#4a7ec8';
+      c.fillRect(X - u * 0.24, y + u * 0.02, u * 0.22, u * 0.12);
+      c.fillStyle = '#5a6066';
+      c.fillRect(X + u * 0.04, y - u * 0.16, u * 0.18, u * 0.1);
     } else if (kind === 'health') {
       S.rr(c, X - u * 0.24, y - u * 0.2, u * 0.48, u * 0.4, u * 0.08);
       S.fillStroke(c, '#f4f4f0', OUT, u * 0.04);
@@ -1738,9 +1772,16 @@ export class Renderer {
   drawStruct(s) {
     const c = this.ctx, u = this.u;
     if (s.k === 'wall') {
-      const steel = s.l >= 5;
+      const steel = !!s.hv; // heavy structure (a web node upgraded it)
       for (const [cx, cz] of s.c) {
         const X = this.sx(cx), Y = this.sy(cz);
+        if (s.gt === 0) {
+          // Gatehouse gate: two posts and a low bar players step over
+          for (const px of [0.06, 0.78]) S.drawBlock(c, X + u * px, Y + u * 0.1, u * 0.16, u * 0.8, u * 0.75, steel ? '#a8b0b8' : '#c49a64', steel ? '#7a8288' : '#946a3e', u, 0.15);
+          c.fillStyle = steel ? '#7a8288' : '#946a3e';
+          c.fillRect(X + u * 0.2, Y + u * 0.35, u * 0.6, u * 0.08);
+          continue;
+        }
         S.drawBlock(c, X + u * 0.04, Y + u * 0.1, u * 0.92, u * 0.8, u * 0.75, steel ? '#a8b0b8' : '#c49a64', steel ? '#7a8288' : '#946a3e', u, 0.15);
         if (!steel) {
           c.strokeStyle = 'rgba(80,50,25,0.5)';
@@ -1772,26 +1813,30 @@ export class Renderer {
       }
     } else {
       const X = this.sx(s.x), Y = this.sy(s.z);
-      if (s.lf < 0.15 && Math.floor(this.time * 8) % 2) return;
+      if ((s.lf < 0.15 || s.ov) && Math.floor(this.time * 8) % 2) return;
+      // drones bob above the ground; the rest stand on a tripod
+      const lift = s.dr ? u * (0.5 + Math.sin(this.time * 4) * 0.08) : 0;
       S.shadow(c, X, Y + u * 0.2, u * 0.45, u * 0.15);
       c.strokeStyle = '#3a3a40';
       c.lineWidth = u * 0.08;
       c.lineCap = 'round';
-      for (const dx of [-0.3, 0, 0.3]) {
-        c.beginPath();
-        c.moveTo(X, Y - u * 0.5);
-        c.lineTo(X + dx * u, Y + u * 0.2);
-        c.stroke();
+      if (!s.dr) {
+        for (const dx of [-0.3, 0, 0.3]) {
+          c.beginPath();
+          c.moveTo(X, Y - u * 0.5);
+          c.lineTo(X + dx * u, Y + u * 0.2);
+          c.stroke();
+        }
       }
       c.save();
-      c.translate(X, Y - u * 0.6);
+      c.translate(X, Y - u * 0.6 - lift);
       c.rotate(s.a);
       S.rr(c, -u * 0.3, -u * 0.25, u * 0.6, u * 0.5, u * 0.15);
-      S.fillStroke(c, s.l >= 5 ? '#d0583a' : '#4a7ec8', OUT, u * 0.05);
+      S.fillStroke(c, s.ov ? '#ff3a2a' : s.tv === 1 ? '#e07a2a' : s.tv === 2 ? '#8a6ad0' : s.hv ? '#d0583a' : '#4a7ec8', OUT, u * 0.05);
       S.rr(c, u * 0.2, -u * 0.08, u * 0.5, u * 0.16, u * 0.06);
       S.fillStroke(c, '#2e3036', OUT, u * 0.03);
       c.restore();
-      S.circle(c, X, Y - u * 0.6, u * 0.07);
+      S.circle(c, X, Y - u * 0.6 - lift, u * 0.07);
       c.fillStyle = '#ff4a3a';
       c.fill();
     }
@@ -1865,6 +1910,45 @@ export class Renderer {
   }
 
   // escort steps: a little hover drone with a blinking light
+  // Rook's Gunship: a little plane circling 3m out, high up, nose along its path
+  // Lifeline: a pulsing green line from Doc to the ally
+  drawTether(a, b) {
+    if (!b) return;
+    const c = this.ctx, u = this.u;
+    const x0 = this.sx(a.x), y0 = this.sy(a.z) - u * 0.9, x1 = this.sx(b.x), y1 = this.sy(b.z) - u * 0.9;
+    c.save();
+    c.lineCap = 'round';
+    c.strokeStyle = 'rgba(120,235,140,0.35)';
+    c.lineWidth = u * 0.22;
+    c.beginPath();
+    c.moveTo(x0, y0);
+    c.lineTo(x1, y1);
+    c.stroke();
+    c.strokeStyle = '#b8ffc4';
+    c.lineWidth = u * 0.06;
+    c.setLineDash([u * 0.3, u * 0.25]);
+    c.lineDashOffset = -this.time * u * 2;
+    c.stroke();
+    c.restore();
+  }
+
+  drawGunship(o, a) {
+    const c = this.ctx, u = this.u;
+    const x = o.x + Math.cos(a) * 3, z = o.z + Math.sin(a) * 3;
+    const X = this.sx(x), Y = this.sy(z) - u * 3.2;
+    S.shadow(c, X, this.sy(z), u * 0.6, u * 0.2, 0.2);
+    c.save();
+    c.translate(X, Y);
+    c.rotate(a + Math.PI / 2);
+    S.rr(c, -u * 0.18, -u * 0.6, u * 0.36, u * 1.2, u * 0.16);
+    S.fillStroke(c, '#6a7a4a', OUT, u * 0.05);
+    S.rr(c, -u * 0.75, -u * 0.15, u * 1.5, u * 0.3, u * 0.1);
+    S.fillStroke(c, '#5a6a3e', OUT, u * 0.05);
+    S.rr(c, -u * 0.32, u * 0.42, u * 0.64, u * 0.16, u * 0.06);
+    S.fillStroke(c, '#5a6a3e', OUT, u * 0.04);
+    c.restore();
+  }
+
   drawDrone(x, z) {
     const c = this.ctx, u = this.u;
     const X = this.sx(x), Y = this.sy(z) - u * (1.6 + Math.sin(this.time * 3) * 0.12);
@@ -2096,11 +2180,7 @@ export class Renderer {
       c.fill();
       c.fillStyle = col;
       c.fillText(text, X, Y + fs * 0.05);
-      if (hpFrac !== undefined) {
-        S.rr(c, X - w / 2 + fs * 0.4, Y + fs * 0.55, (w - fs * 0.8) * Math.max(0, hpFrac), fs * 0.18, fs * 0.09);
-        c.fillStyle = '#6fd36a';
-        c.fill();
-      }
+      if (hpFrac !== undefined) S.hpBar(c, X - w / 2 + fs * 0.4, Y + fs * 0.55, w - fs * 0.8, fs * 0.18, hpFrac, '#6fd36a', null);
     }
     c.globalAlpha = 1;
     labels.length = 0; // reuse the queue array next frame
@@ -2172,22 +2252,9 @@ export class Renderer {
     }
   }
 
-  // the downed-teammate icon, as on the minimap: a pulsing red ring around a flashing cross
+  // the downed-teammate icon, as on the minimap, scaled to r
   reviveIcon(X, Y, r, blink) {
-    const c = this.ctx;
-    c.beginPath();
-    c.arc(X, Y, blink ? r * 1.4 : r, 0, Math.PI * 2);
-    c.lineWidth = r * 0.42;
-    c.strokeStyle = '#ff2a1a';
-    c.stroke();
-    c.beginPath();
-    c.rect(X - r * 0.21, Y - r * 0.71, r * 0.42, r * 1.42);
-    c.rect(X - r * 0.71, Y - r * 0.21, r * 1.42, r * 0.42);
-    c.lineWidth = r * 0.28;
-    c.strokeStyle = '#2a1e1a';
-    c.stroke();
-    c.fillStyle = blink ? '#ff2a1a' : '#ffffff';
-    c.fill();
+    S.reviveIcon(this.ctx, X, Y, blink, r, r * 1.4, r * 0.42, r * 0.42, r * 1.42, r * 0.28);
   }
 
   // ---------------------------------------------------------------- events
@@ -2224,10 +2291,21 @@ export class Renderer {
         this.flashes.push({ x: mx, z: mz, r: 3, col: fx ? fx.flash : w.type === 'flame' ? '#ff8a3a' : '#ffd890', a: 0.6, life: 0.06, max: 0.06 });
         break;
       }
+      case 'tflame': {
+        // Flame Sentry: the same flame motes as the Inferno, from the turret's muzzle
+        const dx = Math.cos(e.a), dz = Math.sin(e.a);
+        const reach = Math.max(0.5, rayGrid(this.world, e.x, e.z, dx, dz, e.r + 0.4) - 0.5);
+        const mx = e.x + dx * 0.5, mz = e.z + dz * 0.5;
+        for (let i = 0; i < 5; i++) {
+          const a = e.a + (Math.random() * 2 - 1) * 0.3, s = (reach / FLAME_REACH) * Math.sqrt(0.2 + Math.random() * 0.8);
+          this.emit(mx, mz, MUZZLE_H, Math.cos(a) * s, Math.sin(a) * s, 0.3, Math.random() < 0.4 ? '#ffe070' : '#ff7a2a', FLAME_LIFE, 0.2, { grow: 2.6, drag: FLAME_DRAG, glow: true });
+        }
+        break;
+      }
       case 't': {
         const fx = FORGE_FX[e.f];
-        const col = e.w < 0 ? '#9fdcff' : fx ? fx.tracer : S.hex(WEAPONS[WIDS[e.w]].color);
-        const life = e.w < 0 ? 0.05 : 0.08; // turret shots: a quick faint line
+        const col = e.w === -2 ? '#e8dcff' : e.w < 0 ? '#9fdcff' : fx ? fx.tracer : S.hex(WEAPONS[WIDS[e.w]].color);
+        const life = e.w === -2 ? 0.22 : e.w < 0 ? 0.05 : 0.08; // turret shots: a quick faint line (rail: a lasting one)
         const from = e.w >= 0 && this.shot && this.shot.x === e.x && this.shot.z === e.z ? this.shot : null;
         this.tracers.push({ x1: from ? from.mx : e.x, z1: from ? from.mz : e.z, x2: e.x2, z2: e.z2, col, hot: fx && fx.hot, life, max: life });
         break;
@@ -2291,13 +2369,8 @@ export class Renderer {
       case 'zap': {
         const fx = FORGE_FX[e.f];
         for (let i = 0; i + 3 < e.pts.length; i += 2) {
-          const pts = [];
           const x1 = e.pts[i], z1 = e.pts[i + 1], x2 = e.pts[i + 2], z2 = e.pts[i + 3];
-          const n = Math.max(3, Math.floor(Math.hypot(x2 - x1, z2 - z1) / 0.7));
-          for (let k = 0; k <= n; k++) {
-            const t = k / n, j = k === 0 || k === n ? 0 : 0.4;
-            pts.push([x1 + (x2 - x1) * t + (Math.random() - 0.5) * j, z1 + (z2 - z1) * t + (Math.random() - 0.5) * j]);
-          }
+          const pts = jagged(x1, z1, x2, z2, Math.max(3, Math.floor(Math.hypot(x2 - x1, z2 - z1) / 0.7)), 0.4);
           this.bolts.push({ pts, life: 0.22, max: 0.22, col: fx && fx.bolt, core: fx && fx.hot });
           this.burst(x2, z2, 1, 5, fx ? fx.muzzle : '#b0e4ff', 4, 0.3, 0.08, { glow: true });
           this.flashes.push({ x: x2, z: z2, r: 2.5, col: fx ? fx.flash : '#8fd0ff', a: 0.7, life: 0.2, max: 0.2 });
@@ -2357,11 +2430,7 @@ export class Renderer {
         this.splat(e.x, e.z, 0.6, '#6a8aa8', 0.4);
         break;
       case 'beam': {
-        const pts = [];
-        for (let k = 0; k <= 6; k++) {
-          const t = k / 6, j = k === 0 || k === 6 ? 0 : 0.35;
-          pts.push([e.x + (e.x2 - e.x) * t + (Math.random() - 0.5) * j, e.z + (e.z2 - e.z) * t + (Math.random() - 0.5) * j]);
-        }
+        const pts = jagged(e.x, e.z, e.x2, e.z2, 6, 0.35);
         this.bolts.push({ pts, life: 0.25, max: 0.25, col: '#ff3030' });
         this.burst(e.x2, e.z2, 1, 4, ['#ff3030', '#ff8080'], 2, 0.4, 0.08, { glow: true });
         break;
@@ -2415,9 +2484,13 @@ export class Renderer {
         this.burst(e.x, e.z, 0.5, 10, ['#ffd65a', '#fff2b0'], 2, 0.6, 0.07, { up: 1.6, drag: 1, glow: true });
         this.text(e.x, e.z, 2.6, 'Level ' + e.r, '#ffd65a', 0.42, 1.1);
         break;
-      case 'boon':
-        this.text(e.x, e.z, 2.5, BOONS[e.b].icon + ' ' + BOONS[e.b].name, BOONS[e.b].color, 0.5, 1.6);
+      case 'node': {
+        // a skill-web node was taken: its name floats up over the player (big nodes in gold)
+        const n = NODES.get(e.id);
+        const minor = n && n.kind === 'M';
+        if (n) this.text(e.x, e.z, 2.5, n.name, minor ? '#d8d0c4' : '#ffd65a', minor ? 0.42 : 0.5, 1.6);
         break;
+      }
       case 'nuke':
         this.shake = 1.5;
         break;

@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('native', {
   setFullscreen: (on) => ipcRenderer.invoke('app:fullscreen', on),
   args: () => ipcRenderer.invoke('app:args'),
   smokeShot: (name) => ipcRenderer.invoke('smoke:shot', name),
+  smokeClick: (x, y) => ipcRenderer.invoke('smoke:click', x, y),
   trailerSource: () => ipcRenderer.invoke('trailer:source'),
   takeCrash: () => ipcRenderer.invoke('crash:take'),
   testCrash: () => ipcRenderer.invoke('crash:test'),

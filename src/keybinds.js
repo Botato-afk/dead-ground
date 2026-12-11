@@ -14,10 +14,12 @@ export const BINDS = [
   { id: 'use', label: 'Interact / buy (hold to search)', def: 'KeyE' },
   { id: 'score', label: 'Scoreboard (hold)', def: 'Tab' },
   { id: 'map', label: 'Map', def: 'KeyM' },
+  { id: 'skills', label: 'Skill web', def: 'KeyK' },
 ];
 
-// keys the game always owns: pause, fullscreen, level-up picks and weapon slots
-export const RESERVED = new Set(['Escape', 'F11', 'Digit1', 'Digit2', 'Digit3', 'Numpad1', 'Numpad2', 'Numpad3']);
+// keys the game always owns: pause, fullscreen, weapon slots and the skill cards (1-6: the six
+// starting skills)
+export const RESERVED = new Set(['Escape', 'F11', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Numpad1', 'Numpad2', 'Numpad3', 'Numpad4', 'Numpad5', 'Numpad6']);
 
 // left and right modifier keys act the same
 const SAME = { ShiftRight: 'ShiftLeft', ControlRight: 'ControlLeft', AltRight: 'AltLeft', MetaRight: 'MetaLeft' };

@@ -25,7 +25,6 @@
           <button data-go="solo" class="big">Play Solo</button>
           <button data-go="host">Host Co-op</button>
           <button data-go="join">Join Co-op</button>
-          <button data-go="chars">Characters &amp; Upgrades</button>
           <button data-go="settings">Settings</button>
           <button data-go="howto">How to Play</button>
           <button data-go="quit" class="ghost">Quit</button>
@@ -69,9 +68,10 @@
             <button id="watch-finale" class="finale-btn" hidden>▶ Watch the Finale</button>
           </div>
           <div class="col wide">
-            <h3>Choose your survivor</h3>
-            <div id="char-pick" class="char-grid"></div>
-            <div id="lobby-upgrade" class="lobby-upgrade panel"></div>
+            <div class="lobby-skills panel">
+              <h4>Skills are picked in the run</h4>
+              <div>Everyone starts as a plain survivor. Your <b>first level-up</b> picks one of six starting skills: Brick's walls, Sparks's turrets, Volt's lightning, Rook's airstrike, Mags's supply drops or Doc's healing. Every level after that, and every Upgrade Machine purchase, gives a <b>skill point</b> to grow it.</div>
+            </div>
             <div id="map-detail" class="map-detail panel"></div>
           </div>
           <div class="col">
@@ -102,17 +102,6 @@
         </div>
       </section>
 
-      <!-- characters -->
-      <section class="screen" id="screen-chars">
-        <header class="screen-head">
-          <button class="back" data-go="main">← Back</button>
-          <h2>Characters &amp; Upgrades</h2>
-          <div class="salvage-pill" id="chars-salvage"></div>
-        </header>
-        <p class="hint center">Earn <b>Salvage</b> by killing zombies, surviving rounds and completing maps. Spend it to upgrade each survivor's ability.</p>
-        <div id="char-upgrades" class="upgrade-grid"></div>
-      </section>
-
       <!-- settings -->
       <section class="screen" id="screen-settings">
         <header class="screen-head"><button class="back" data-go="main">← Back</button><h2>Settings</h2></header>
@@ -136,7 +125,7 @@
         <div class="form panel binds">
           <div class="binds-head"><h3>Controls</h3><button id="set-keys-reset" class="ghost">Reset to defaults</button></div>
           <div id="set-keys" class="binds-grid"></div>
-          <p class="hint">Click a key, then press the new one or a mouse side button (Esc cancels). Picking a key that's already used swaps the two. Arrow keys always move; 1 / 2 / 3, Esc and F11 can't be changed.</p>
+          <p class="hint">Click a key, then press the new one or a mouse side button (Esc cancels). Picking a key that's already used swaps the two. Arrow keys always move; 1 to 6, Esc and F11 can't be changed.</p>
         </div>
         </div>
       </section>
@@ -153,15 +142,16 @@
               <tr><td>Left click</td><td>Shoot (hold)</td></tr>
               <tr><td data-k="reload">R</td><td>Reload</td></tr>
               <tr><td data-k="swap" data-k-suffix=" / 1 / 2 / Mouse wheel or middle click">Q / 1 / 2 / Mouse wheel or middle click</td><td>Swap weapon</td></tr>
-              <tr><td>1 / 2 / 3</td><td>Pick a level-up card (when shown)</td></tr>
-              <tr><td data-k="ability" data-k-suffix=" / Right click">F / Right click</td><td>Character ability</td></tr>
+              <tr><td>1 / 2 / 3</td><td>Spend a skill point (when the cards are shown; 1 to 6 for the starting skill)</td></tr>
+              <tr><td data-k="ability" data-k-suffix=" / Right click">F / Right click</td><td>Use your skill</td></tr>
               <tr><td data-k="grenade">G</td><td>Throw grenade (at cursor)</td></tr>
               <tr><td data-k="melee">V</td><td>Knife</td></tr>
               <tr><td data-k="use">E</td><td>Interact / buy / hold to revive or activate</td></tr>
               <tr><td data-k="score">Tab</td><td>Scoreboard</td></tr>
               <tr><td data-k="map">M</td><td>Map</td></tr>
+              <tr><td data-k="skills">K</td><td>Skill web: your whole skill tree; click a glowing node to spend a point</td></tr>
               <tr><td>Ctrl + mouse wheel</td><td>Zoom</td></tr>
-              <tr><td>Esc</td><td>Pause / menu (Settings are in the pause menu too)</td></tr>
+              <tr><td>Esc</td><td>Pause / menu (Settings are in the pause menu too). With skill cards up, Esc saves the point for later</td></tr>
               <tr><td>F11</td><td>Fullscreen on / off (on by default)</td></tr>
             </table>
             <p class="hint">Change any of these in Settings → Controls: click an action, then press a key or a mouse side button (Mouse 4 / Mouse 5 do nothing until you bind them). Settings → Reset settings to defaults puts everything back.</p>
@@ -172,10 +162,10 @@
               <li>Zombies come in <b>rounds</b>. Each round has more, tougher zombies. Clear the round to get a short break.</li>
               <li>Earn <b>points</b> for every hit and kill. Spend them on the <b>Mystery Box</b> (950), <b>perk machines</b>, clearing <b>debris</b>, and the <b>Weapon Forge</b>, which upgrades your current gun to X (5000), then to XX (10000, after 100 kills with the X gun).</li>
               <li>Guns are found by <b>searching</b> weapon racks, lockers, crates, car trunks and fallen survivors (look for the <b>✦ sparkle</b>, hold <b>E</b>). Guns roll a rarity — <span style="color:#d9d4c7">Common</span>, <span style="color:#6fd36a">Uncommon</span>, <span style="color:#4fa8ff">Rare</span>, <span style="color:#bb6cff">Epic</span>, <span style="color:#ffa53a">Legendary</span> — with more damage, bigger magazines and faster reloads. Military chests always hold Rare or better. Searched containers sometimes restock between rounds.</li>
-              <li>Kills earn <b>XP</b>. Each level, pick one of three upgrades (1/2/3) — they stack for the rest of the run.</li>
+              <li>Kills earn <b>XP</b>. Your first level-up picks a <b>starting skill</b> (1 to 6). Every level after that gives a <b>skill point</b>: pick one of the cards (1/2/3) to grow your skill for the rest of the run. The <b>Upgrade Machine</b> sells extra skill points.</li>
               <li>Zombies drop power-ups: Max Ammo, Insta-Kill, Double Points and Kaboom.</li>
               <li>Follow the <b>objective</b> (top-left, yellow beacons and the minimap) to progress the story and escape. Every map has a boss. Beat Ground Zero's story to unlock <b>Watch the Finale</b> under the map list.</li>
-              <li>Runs earn <b>Salvage</b>; spend it in <b>Characters &amp; Upgrades</b> to level up each survivor's ability.</li>
+              <li>Runs earn <b>Salvage</b>. It will have a use again soon; for now it just piles up.</li>
               <li>In co-op, every guest readies up in the lobby before the host can start. A downed teammate has <b>45 seconds</b>: follow the red revive icon (on screen, at the screen edge with distance and time left, and on the minimap) and hold <b>E</b> next to them. Dead players respawn next round.</li>
               <li>In co-op the pause menu doesn't stop the game for everyone else.</li>
               <li>Errors and crashes are reported automatically, or send a report yourself with <b>Bug Reports/Feedback</b>.</li>

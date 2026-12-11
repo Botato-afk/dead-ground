@@ -1,7 +1,8 @@
 // Procedural heavy rock for the finale cutscene: distorted power-chord guitar (open and palm
 // muted), bass, a driving kit and a lead line, all synthesized (no audio files). The cutscene
 // switches sections on its timeline; each switch starts a fresh bar.
-const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+import { mtof, osc, fadeOut, vibrato, pitchDrum, noiseBurst } from './synth.js';
+
 const BPM = 152, STEP = 60 / BPM / 4; // 16th notes
 
 // per section: chord roots (one per bar, midi) and 16-step patterns.
@@ -90,7 +91,6 @@ export class Rock {
   }
 
   set(name) {
-    if (!this.ctx) return;
     const t = this.ctx.currentTime + 0.03;
     this.gates(t);
     if (name === 'hit') {
@@ -141,39 +141,21 @@ export class Rock {
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   }
 
-  osc(type, f, t, end, dest, detune = 0) {
-    const o = this.ctx.createOscillator();
-    o.type = type;
-    o.frequency.value = f;
-    o.detune.value = detune;
-    o.connect(dest);
-    o.start(t);
-    o.stop(end);
-    return o;
-  }
-
   // power chord: root, fifth and octave, double-tracked (detuned) for width
   chord(t, root, dur, muted, vol) {
     const g = this.ctx.createGain();
     this.env(g, t, 0.5 * vol, dur, muted ? 0.05 : 0.25);
     g.connect(muted ? this.g.mute : this.g.gtr);
-    for (const [iv, det] of [[0, -7], [0, 7], [7, 0], [12, 4]]) this.osc('sawtooth', mtof(root + iv), t, t + dur + 0.05, g, det);
+    for (const [iv, det] of [[0, -7], [0, 7], [7, 0], [12, 4]]) osc(this.ctx, 'sawtooth', mtof(root + iv), t, t + dur + 0.05, g, det);
   }
 
   leadNote(t, note, dur) {
     const g = this.ctx.createGain();
     this.env(g, t, 0.32, dur, 0.15);
     g.connect(this.g.lead);
-    const o = this.osc('square', mtof(note), t, t + dur + 0.05, g);
+    const o = osc(this.ctx, 'square', mtof(note), t, t + dur + 0.05, g);
     // a little vibrato once the note has settled
-    const lfo = this.ctx.createOscillator();
-    const depth = this.ctx.createGain();
-    lfo.frequency.value = 5.5;
-    depth.gain.setValueAtTime(0, t);
-    depth.gain.linearRampToValueAtTime(14, t + Math.min(dur, 0.3));
-    lfo.connect(depth).connect(o.detune);
-    lfo.start(t);
-    lfo.stop(t + dur + 0.05);
+    vibrato(this.ctx, o.detune, t, dur, 5.5, 14, Math.min(dur, 0.3), 0.05);
   }
 
   bass(t, note, dur) {
@@ -183,35 +165,19 @@ export class Rock {
     const g = this.ctx.createGain();
     this.env(g, t, 0.55, dur, 0.04);
     f.connect(g).connect(this.g.out);
-    this.osc('sawtooth', mtof(note), t, t + dur + 0.02, f);
-    this.osc('sine', mtof(note - 12), t, t + dur + 0.02, g);
+    osc(this.ctx, 'sawtooth', mtof(note), t, t + dur + 0.02, f);
+    osc(this.ctx, 'sine', mtof(note - 12), t, t + dur + 0.02, g);
   }
 
+  // punchier than the score's kick: starts higher, hits harder, with a beater click
   kick(t) {
-    const o = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    o.frequency.setValueAtTime(165, t);
-    o.frequency.exponentialRampToValueAtTime(42, t + 0.13);
-    g.gain.setValueAtTime(1, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
-    o.connect(g).connect(this.g.drums);
-    o.start(t);
-    o.stop(t + 0.32);
+    pitchDrum(this.ctx, this.g.drums, t, { f0: 165, f1: 42, glide: 0.13, curve: 'hit', peak: 1, decay: 0.3, len: 0.32 });
     this.noiseHit(t, 0.02, 'highpass', 3000, 0.25);
   }
 
   snare(t) {
     this.noiseHit(t, 0.2, 'bandpass', 1900, 0.85, 0.7);
-    const o = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    o.type = 'triangle';
-    o.frequency.setValueAtTime(200, t);
-    o.frequency.exponentialRampToValueAtTime(150, t + 0.08);
-    g.gain.setValueAtTime(0.5, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
-    o.connect(g).connect(this.g.drums);
-    o.start(t);
-    o.stop(t + 0.14);
+    pitchDrum(this.ctx, this.g.drums, t, { type: 'triangle', f0: 200, f1: 150, glide: 0.08, curve: 'hit', peak: 0.5, decay: 0.12, len: 0.14 });
   }
 
   hat(t, vol) {
@@ -222,29 +188,15 @@ export class Rock {
     this.noiseHit(t, dur, 'highpass', 4200, 0.4);
   }
 
+  // struck noise (no attack) into the drum gate
   noiseHit(t, dur, type, freq, peak, q = 1) {
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noise;
-    const f = this.ctx.createBiquadFilter();
-    f.type = type;
-    f.frequency.value = freq;
-    f.Q.value = q;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(peak, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    src.connect(f).connect(g).connect(this.g.drums);
-    src.start(t, Math.random() * 1.5);
-    src.stop(t + dur + 0.02);
+    noiseBurst(this.ctx, this.noise, this.g.drums, t, { dur, peak, type, freq, q, tail: 0.02 });
   }
 
   stop(fade = 1.2) {
     if (!this.timer) return;
     clearInterval(this.timer);
     this.timer = null;
-    const g = this.out.gain, t = this.ctx.currentTime;
-    g.cancelScheduledValues(t);
-    g.setValueAtTime(g.value, t);
-    g.linearRampToValueAtTime(0, t + fade);
-    setTimeout(() => this.out.disconnect(), fade * 1000 + 3000);
+    fadeOut(this.ctx, this.out, fade, fade * 1000 + 3000);
   }
 }

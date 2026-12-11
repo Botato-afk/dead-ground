@@ -1,32 +1,10 @@
 // Focused checks for individual mechanics (forge levels, weapons, upgrades, downs).
-import { Game } from '../dist/sim.mjs';
-
-const DT = 1 / 60;
-let failures = 0;
-const check = (name, ok, info = '') => {
-  if (!ok) failures++;
-  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info ? ' (' + info + ')' : ''}`);
-};
+import { DT, check, done, makeGame, idle, tick } from './helpers.mjs';
 
 // a quiet game: no waves, one or two players standing at the spawn
-function quiet(mapId, n = 1) {
-  const players = [];
-  for (let i = 0; i < n; i++) players.push({ id: i, name: 'P' + i, char: ['volt', 'doc'][i], level: 3 });
-  const g = new Game({ mapId, mode: 'endless', seed: 5, players, unlockedMap: 5 });
-  g.wave = 5;
-  g.waveT = 1e9;
-  return g;
-}
-const idle = (p, extra = {}) => ({ mx: 0, mz: 0, ax: p.x + 5, az: p.z, fire: false, use: false, acts: {}, ...extra });
-function run(g, seconds, input) {
-  const events = [];
-  for (let i = 0; i < seconds / DT; i++) {
-    for (const p of g.players) g.setInput(p.id, input ? input(p, i) : idle(p));
-    g.update(DT);
-    events.push(...g.drainEvents());
-  }
-  return events;
-}
+const quiet = (mapId, n = 1) => makeGame({ mapId, seed: 5, chars: ['volt', 'doc'].slice(0, n), names: (i) => 'P' + i, quiet: true });
+// play `seconds` with input(p, i) for every player (idle by default); returns the events
+const run = (g, seconds, input) => tick(g, { seconds, input });
 
 // 1) no forge on maps 1-2, upgrade machine everywhere
 for (let m = 1; m <= 5; m++) {
@@ -131,7 +109,7 @@ for (let m = 1; m <= 5; m++) {
   check('bleed time 45s', a.state === 'down' && a.bleed === 45);
 }
 
-// 6) upgrade machine sells 3 choices, price rises
+// 6) the upgrade machine sells skill points, and the price rises
 {
   const g = quiet(2);
   const p = g.players[0];
@@ -139,11 +117,12 @@ for (let m = 1; m <= 5; m++) {
   p.x = s.x;
   p.z = s.z;
   p.points = 10000;
-  run(g, 0.05, (q) => idle(q, { acts: { usePress: true } }));
-  check('machine gives 3 choices', p.choices.length === 1 && p.choices[0].length === 3 && p.points === 8500, `points=${p.points}`);
-  g.pickBoon(p, 0);
-  run(g, 0.05, (q) => idle(q, { acts: { usePress: true } }));
-  check('second purchase costs more', p.points === 6000, `points=${p.points}`);
+  const pts0 = p.webPts;
+  const buy = () => run(g, DT, (q) => idle(q, { acts: { usePress: true } }));
+  buy();
+  check('machine sells a skill point', p.webPts === pts0 + 1 && p.points === 8500, `points=${p.points} web points ${pts0} -> ${p.webPts}`);
+  buy();
+  check('second purchase costs more', p.webPts === pts0 + 2 && p.points === 6000, `points=${p.points}`);
 }
 
 // 7) walkers can hit a player who keeps moving past them
@@ -152,69 +131,84 @@ for (let m = 1; m <= 5; m++) {
   const p = g.players[0];
   const z = g.spawnZombie('walker', p.x + 1.5, p.z, false);
   let hurt = 0;
-  for (let i = 0; i < 10 / DT; i++) {
-    // strafe back and forth through the zombie's reach at walking pace
-    const dir = Math.sin(i / 40) > 0 ? 1 : -1;
-    g.setInput(p.id, idle(p, { mz: dir }));
-    p.hp = p.maxHp;
-    p.invuln = 0;
-    g.update(DT);
-    hurt += g.drainEvents().filter((e) => e.k === 'hurt').length;
-    if (Math.hypot(z.x - p.x, z.z - p.z) > 3) {
-      z.x = p.x + 1.5;
-      z.z = p.z;
-    }
-  }
+  tick(g, {
+    seconds: 10,
+    input: (q, i) => {
+      q.hp = q.maxHp;
+      q.invuln = 0;
+      // strafe back and forth through the zombie's reach at walking pace
+      return idle(q, { mz: Math.sin(i / 40) > 0 ? 1 : -1 });
+    },
+    onTick: (i, ev) => {
+      hurt += ev.filter((e) => e.k === 'hurt').length;
+      if (Math.hypot(z.x - p.x, z.z - p.z) > 3) {
+        z.x = p.x + 1.5;
+        z.z = p.z;
+      }
+    },
+  });
   check('walker hits a moving player', hurt >= 3, `hits=${hurt}`);
 }
 
-// 8) new upgrades
+// 8) skill-web stats the sim applies (each node gets its own check when its sector is built;
+// these cover the shared plumbing: shields, damage taken, Last Stand, thorns, ability damage)
 {
   const g = quiet(1, 2);
   const [a, b] = g.players;
-  a.boons.aegis = 2;
+  a.mods.shield = 50;
   run(g, 1);
   a.shield = 50;
   g.hurtPlayer(a, 30);
-  check('aegis absorbs damage', a.hp === a.maxHp && a.shield === 20);
-  b.boons.laststand = 1;
+  check('shield absorbs damage first', a.hp === a.maxHp && a.shield === 20);
+  a.shield = 0;
+  a.mods.dmgTaken = 0.25;
+  g.hurtPlayer(a, 40);
+  check('damage taken bonuses cut hits', a.maxHp - a.hp === 30, `took ${a.maxHp - a.hp} of 40`);
+  a.mods.dmgTaken = 0.9;
+  a.hp = a.maxHp;
+  g.hurtPlayer(a, 40);
+  check('damage taken never drops below half', a.maxHp - a.hp === 20, `took ${a.maxHp - a.hp} of 40`);
+  a.mods.dmgTaken = 0;
+  a.hp = a.maxHp;
+  b.fx.add('lastStand');
   g.hurtPlayer(b, 9999);
   run(g, 3.5);
-  check('last stand self-revives once', b.state === 'alive' && !b.boons.laststand);
-  a.boons.thorns = 1;
+  const once = b.state === 'alive';
+  b.invuln = 0;
+  g.hurtPlayer(b, 9999);
+  check('Last Stand self-revives once per run', once && b.state === 'down' && !b.selfRevive, `then ${b.state}`);
+  a.mods.thorns = 15;
   a.shield = 0;
   const z = g.spawnZombie('walker', a.x + 1, a.z, false);
   const hp0 = z.hp;
   run(g, 2);
   check('thorns hurt attackers', z.dead || z.hp < hp0);
-  // overcharge scales Volt's chain lightning
-  const dmgWith = (n) => {
+  // ability damage scales Volt's chain lightning
+  const dmgWith = (bonus) => {
     const g2 = quiet(1);
     const p = g2.players[0];
-    p.boons.overcharge = n;
+    p.mods.abilityDmg = bonus;
     const t = g2.spawnZombie('juggernaut', p.x + 4, p.z, false);
     t.speed = 0;
     const before = t.hp;
     run(g2, 0.1, (q, i) => idle(q, { ax: t.x, az: t.z, acts: i === 0 ? { ability: true } : {} }));
     return before - t.hp;
   };
-  const d0 = dmgWith(0), d2 = dmgWith(2);
-  check('overcharge boosts ability damage', d2 > d0 * 1.25, `${Math.round(d0)} -> ${Math.round(d2)}`);
+  const d0 = dmgWith(0), d2 = dmgWith(0.5);
+  check('ability damage bonus boosts the skill', Math.abs(d2 / d0 - 1.5) < 0.01, `${Math.round(d0)} -> ${Math.round(d2)}`);
 }
 
-// 9) Mags drops bags around himself; each bag goes to one player who is short on ammo
+// 9) Mags drops bags around himself; each bag goes to one player who would gain something from it
 {
-  const g = new Game({ mapId: 1, mode: 'endless', seed: 5, unlockedMap: 5, players: [
-    { id: 0, name: 'M', char: 'mags', level: 5 }, { id: 1, name: 'A', char: 'brick', level: 1 }] });
-  g.wave = 5;
-  g.waveT = 1e9;
+  const g = makeGame({ seed: 5, chars: ['mags', 'brick'], names: 'MA', quiet: true });
   const [m, a] = g.players;
   a.x = m.x + 20; // ally is away when the bags drop
   run(g, 0.05, (q) => idle(q, { acts: q === m ? { ability: true } : {} }));
   const bags = g.pickups.filter((k) => k.kind === 'supply');
   const gaps = bags.map((k) => Math.hypot(k.x - m.x, k.z - m.z));
-  check('level 5 drops three bags around Mags', bags.length === 3 && gaps.every((d) => d > 1.3), gaps.map((d) => d.toFixed(2)).join(' '));
-  // a full player walks over a bag without using it
+  check('Supply Drop leaves three bags around Mags', bags.length === 3 && gaps.every((d) => d > 1.3), gaps.map((d) => d.toFixed(2)).join(' '));
+  // a player with nothing to gain walks over a bag without using it
+  a.grenades = g.maxGrenades(a);
   a.x = bags[0].x;
   a.z = bags[0].z;
   run(g, 0.05);
@@ -222,10 +216,15 @@ for (let m = 1; m <= 5; m++) {
   const w = a.weapons[0];
   const max = g.wstat(a, w).reserve;
   w.reserve = 0;
-  w.mag = 0;
   a.grenades = 0;
   run(g, 0.05);
-  check('ally restocks and the bag is used up', w.reserve === max && w.mag === g.wstat(a, w).mag && a.grenades === 1 && !g.pickups.includes(bags[0]), `reserve ${w.reserve}/${max}`);
+  check('ally restocks and the bag is used up', w.reserve === max && a.grenades === 1 && !g.pickups.includes(bags[0]), `reserve ${w.reserve}/${max}`);
+  // full on ammo but short a grenade: the bag still has something for you
+  a.x = bags[1].x;
+  a.z = bags[1].z;
+  a.grenades = 0;
+  run(g, 0.05);
+  check('short only on grenades still takes a bag', a.grenades === 1 && !g.pickups.includes(bags[1]), `grenades ${a.grenades}`);
   check('Mags carries +25% reserve', g.wstat(m, m.weapons[0]).reserve === Math.round(g.wstat(a, a.weapons[0]).reserve * 1.25));
 }
 
@@ -235,11 +234,10 @@ for (let m = 3; m <= 5; m++) {
   check(`map${m} machines apart`, Math.hypot(forge.x - boonshop.x, forge.z - boonshop.z) > 15);
 }
 
-// 9c) Brick can wall himself in; zombies outside hit the wall, not him
+// 9c) Brick builds a wall in each direction; a zombie with a wall between it and him hits the wall
+// (a sealed box needs Steel Walls' 5-cell walls: that check is in test/nodetest.mjs)
 {
-  const g = new Game({ mapId: 1, mode: 'endless', seed: 5, unlockedMap: 5, players: [{ id: 0, name: 'B', char: 'brick', level: 5 }] });
-  g.wave = 5;
-  g.waveT = 1e9;
+  const g = makeGame({ seed: 5, names: 'B', quiet: true });
   const b = g.players[0];
   b.charges = 9;
   let built = 0;
@@ -248,18 +246,25 @@ for (let m = 3; m <= 5; m++) {
     run(g, DT, (q) => idle(q, { ax: q.x + Math.cos(ang) * 5, az: q.z + Math.sin(ang) * 5, acts: { ability: true } }));
     if (g.structs.length > n) built++;
   }
-  check('Brick can box himself in', built === 4, `walls ${built}/4`);
+  check('Brick builds a wall in each direction', built === 4, `walls ${built}/4`);
   const wall = g.structs[0];
-  const z = g.spawnZombie('walker', wall.x + Math.sign(wall.x - b.x) * 1.2, wall.z, false);
+  // Brick stands right behind the wall, the zombie just outside it (not overlapping its cells)
+  const side = Math.sign(wall.x - b.x), cellX = wall.cells[1][0];
+  b.x = side > 0 ? cellX - 0.45 : cellX + 1.45;
+  b.z = wall.cells[1][1] + 0.5;
+  const z = g.spawnZombie('walker', side > 0 ? cellX + 1.5 : cellX - 0.5, b.z, false);
+  z.state = 'move';
   const hp0 = wall.hp;
   let hurt = 0;
-  for (let i = 0; i < 4 / DT; i++) {
-    g.setInput(b.id, idle(b));
-    b.hp = b.maxHp;
-    g.update(DT);
-    hurt += g.drainEvents().filter((e) => e.k === 'hurt').length;
-    if (!g.structs.includes(wall)) break;
-  }
+  tick(g, {
+    seconds: 4,
+    until: () => !g.structs.includes(wall),
+    input: (q) => {
+      q.hp = q.maxHp;
+      return idle(q);
+    },
+    onTick: (i, ev) => (hurt += ev.filter((e) => e.k === 'hurt').length),
+  });
   check('zombie damages the wall instead of the player', hurt === 0 && (wall.hp < hp0 || !g.structs.includes(wall)), `hits=${hurt} wall ${Math.round(wall.hp)}/${hp0} z@${Math.hypot(z.x - b.x, z.z - b.z).toFixed(2)}`);
 }
 
@@ -268,16 +273,16 @@ for (let m = 3; m <= 5; m++) {
   const g = quiet(1);
   const p = g.players[0];
   p.weapons[1] = g.makeWeapon('smg');
-  const tick = (acts) => run(g, DT, (q) => idle(q, { acts }));
-  tick({ slot: 2 });
+  const press = (acts) => run(g, DT, (q) => idle(q, { acts }));
+  press({ slot: 2 });
   const a = p.cur;
-  tick({ slot: 2 });
+  press({ slot: 2 });
   const b = p.cur;
   g.setInput(p.id, idle(p, { acts: { swap: 1 } }));
   g.setInput(p.id, idle(p, { acts: { swap: 1 } }));
   run(g, DT);
   const c = p.cur;
-  tick({ swap: 1 });
+  press({ swap: 1 });
   check('slot keys and swap presses', a === 1 && b === 1 && c === 1 && p.cur === 0, `${a}${b}${c}${p.cur}`);
 }
 
@@ -287,11 +292,8 @@ for (let m = 3; m <= 5; m++) {
   const p = g.players[0];
   const z = g.spawnZombie('burner', p.x + 1.2, p.z, false);
   z.state = 'move';
-  let lit = false;
-  for (let i = 0; i < 3 / DT && !lit; i++) {
-    run(g, DT);
-    lit = p.burnT > 0;
-  }
+  tick(g, { seconds: 3, until: () => p.burnT > 0 });
+  const lit = p.burnT > 0;
   p.invuln = 0;
   g.removeZombie(z);
   const hp = p.hp;
@@ -302,13 +304,15 @@ for (let m = 3; m <= 5; m++) {
   check('dead burner does not explode', !g.drainEvents().some((e) => e.k === 'boom'));
 }
 
-// 12) +5 max health per level up
+// 12) every level up: +5 max health and one skill point
 {
   const g = quiet(1);
   const p = g.players[0];
-  const hp0 = p.maxHp, r0 = p.rank;
+  const hp0 = p.maxHp, r0 = p.rank, pts0 = p.webPts;
   g.gainXp(p, 5000);
-  check('level ups add 5 max health each', p.rank > r0 && p.maxHp === hp0 + 5 * (p.rank - r0), `+${p.rank - r0} levels, ${hp0} -> ${p.maxHp}`);
+  const n = p.rank - r0;
+  check('level ups add 5 max health each', n > 0 && p.maxHp === hp0 + 5 * n, `+${n} levels, ${hp0} -> ${p.maxHp}`);
+  check('level ups give a skill point each', p.webPts === pts0 + n, `${pts0} -> ${p.webPts}`);
 }
 
 // 13) rarity floors: minigun / storm caller Epic+, plasma ray / launcher Rare+
@@ -321,7 +325,7 @@ for (let m = 3; m <= 5; m++) {
 // 14) story steps run alongside the rounds (map 2: brute at next round, timed substations,
 // souls, horde defend, boss gated to round 6)
 {
-  const g = new Game({ mapId: 2, mode: 'story', seed: 5, unlockedMap: 5, players: [{ id: 0, name: 'P', char: 'volt', level: 3 }] });
+  const g = makeGame({ mapId: 2, mode: 'story', seed: 5, chars: ['volt'], names: 'P' });
   const p = g.players[0];
   check('next-round step waits', g.ss.waiting && g.ss.waitRound === 1 && !g.zombies.some((z) => z.type === 'brute'));
   g.startWave();
@@ -410,7 +414,7 @@ for (let m = 3; m <= 5; m++) {
 {
   // two players, so one going down doesn't end the game
   const story = (mapId) => {
-    const g = new Game({ mapId, mode: 'story', seed: 5, unlockedMap: 5, players: [{ id: 0, name: 'P', char: 'volt', level: 3 }, { id: 1, name: 'Q', char: 'doc', level: 3 }] });
+    const g = makeGame({ mapId, mode: 'story', seed: 5, chars: ['volt', 'doc'], names: 'PQ' });
     g.players[1].x = 3;
     g.players[1].z = 3;
     for (const z of [...g.zombies]) g.removeZombie(z);
@@ -473,23 +477,55 @@ for (let m = 3; m <= 5; m++) {
   check('hunt completes', g.step.type !== 'hunt');
 }
 
-// 17) grenades cap at 3, Grenadier included; Doc's level 5 zone follows him
+// 17) grenades cap at 3 plus web bonuses; Doc's field: one radius, and its burn grows with the round
 {
   const g = quiet(1);
   const p = g.players[0];
-  p.grenades = 3;
-  p.choices = [['grenadier']];
-  g.pickBoon(p, 0);
-  g.startWave();
-  check('grenades cap at 3', p.grenades === 3 && g.maxGrenades(p) === 3, `${p.grenades}`);
-  const d = new Game({ mapId: 1, mode: 'endless', seed: 5, unlockedMap: 5, players: [{ id: 0, name: 'D', char: 'doc', level: 5 }] });
-  d.waveT = 1e9;
-  const q = d.players[0];
-  d.useAbility(q);
-  const zone = d.hazards.find((h) => h.kind === 'heal');
-  q.x += 2;
-  run(d, DT);
-  check('doc level 5 zone follows him', zone.x === q.x && zone.z === q.z && d.snapshot().H.some((h) => h[6] === q.id));
+  check('grenades cap at 3', g.maxGrenades(p) === 3);
+  p.mods.maxGrenades = 1;
+  g.addGrenades(p, 9);
+  check('grenade bonuses raise the cap', p.grenades === 4 && g.maxGrenades(p) === 4, `${p.grenades}`);
+  const burnAt = (wave) => {
+    const d = makeGame({ seed: 5, chars: ['doc'], names: 'D', quiet: true });
+    d.wave = wave;
+    const q = d.players[0];
+    d.useAbility(q);
+    return d.hazards.find((h) => h.kind === 'heal');
+  };
+  const z1 = burnAt(1), z11 = burnAt(11);
+  check('Healing Field: one 5 m radius', z1.r === 5, `r=${z1.r}`);
+  check('Healing Field burn grows 10% a round', Math.abs(z11.dmg / z1.dmg - 2) < 1e-9, `${z1.dmg} -> ${z11.dmg}`);
+}
+
+// 17b) zombies boxed into a corner pocket by walls smash out instead of standing still
+// (the flow field used to send them diagonally between two wall corners they can't fit through)
+{
+  const g = makeGame({ seed: 5, names: 'B', quiet: true });
+  const b = g.players[0];
+  // find open floor well away from the player: an L of two walls, a zombie in its inside corner
+  const { W, grid } = g.world;
+  let spot = null;
+  for (let z = 4; z < g.world.H - 4 && !spot; z++) for (let x = 4; x < W - 4 && !spot; x++) {
+    if (Math.hypot(x - b.x, z - b.z) < 12) continue;
+    let open = true;
+    for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) if (grid[(z + dz) * W + x + dx]) open = false;
+    if (open) spot = { x, z };
+  }
+  const wall = (cells) => {
+    const s = { id: g.nextId++, kind: 'wall', owner: b.id, cells, x: cells[1][0] + 0.5, z: cells[1][1] + 0.5, hp: 300, maxHp: 300, spikes: 0, life: Infinity };
+    g.addStruct(s);
+    return s;
+  };
+  const east = wall([[spot.x + 1, spot.z - 2], [spot.x + 1, spot.z - 1], [spot.x + 1, spot.z]]);
+  const south = wall([[spot.x - 2, spot.z + 1], [spot.x - 1, spot.z + 1], [spot.x, spot.z + 1]]);
+  // the player sits past the gap between the two wall ends (down and to the right)
+  b.x = spot.x + 6.5;
+  b.z = spot.z + 6.5;
+  const zed = g.spawnZombie('walker', spot.x + 0.5, spot.z + 0.5, false);
+  zed.state = 'move';
+  const x0 = zed.x, z0 = zed.z;
+  tick(g, { seconds: 8, until: () => east.hp < 300 || south.hp < 300 || Math.hypot(zed.x - x0, zed.z - z0) > 1.5, keepAlive: true });
+  check('a zombie in a wall corner gets out', east.hp < 300 || south.hp < 300 || Math.hypot(zed.x - x0, zed.z - z0) > 1.5, `walls ${Math.round(east.hp)}/${Math.round(south.hp)} moved ${Math.hypot(zed.x - x0, zed.z - z0).toFixed(2)}`);
 }
 
 // 18) zombie damage grows with the round (bosses keep theirs)
@@ -505,5 +541,23 @@ for (let m = 3; m <= 5; m++) {
   check('zombie damage scales with rounds', Math.abs(b.damage / a.damage - 1.4) < 1e-9 && c.damage === a.damage * 2 && boss.damage === boss.def.damage);
 }
 
-console.log(failures ? `${failures} FAILED` : 'ALL PASSED');
-process.exit(failures ? 1 : 0);
+// co-op XP: a teammate's kill gives full XP within 12m of it, fading to a quarter by 48m
+{
+  const g = makeGame({ seed: 4, chars: ['brick', 'volt'], quiet: true });
+  const [a, b] = g.players;
+  const zb = g.spawnZombie('walker', b.x + 5, b.z, false);
+  const at = (d) => {
+    b.x = zb.x - d;
+    b.z = zb.z;
+    return g.teamXp(100, b, zb);
+  };
+  const shares = [5, 12, 30, 48, 60].map(at);
+  b.xp = 0;
+  b.x = zb.x - 5;
+  const rank = b.rank;
+  g.killZombie(zb, a, 'bullet');
+  const got = b.xp + (b.rank > rank ? 1e6 : 0);
+  check('co-op XP: full within 12m of a teammate\'s kill, a quarter beyond 48m', shares.join() === '100,100,63,25,25' && got === Math.round(zb.def.points / 5), `${shares}, got ${got}`);
+}
+
+done();

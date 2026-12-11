@@ -3,10 +3,12 @@
 // game's own audio (not the speakers) to release/Dead Ground Trailer.mp4.
 import { hasLOS, clearPath, circleBlocked } from './game/physics.js';
 import { CHARACTERS } from './data/characters.js';
+import { autoAllocate } from './game/sim.js';
 import { playFinale } from './finale.js';
 import { hex } from './render/sprites.js';
-
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+import { chopLoop } from './synth.js';
+import { rand, wrap, ease, smooth } from './util/anim.js';
+import { wait } from './harness/util.mjs';
 
 const FADE = 250; // ms, matches the .tr-fade transition
 const STEP = 1 / 60;
@@ -49,11 +51,6 @@ const CSS = `
 #trailer .tr-chip i { width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--edge); }
 #trailer .tr-chip b { color: var(--gold); font-weight: 700; }
 `;
-
-const rand = (a, b) => a + Math.random() * (b - a);
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
-const smooth = (t) => t * t * (3 - 2 * t);
 
 // A bot that plays like a person: it turns its aim toward a target instead of snapping, takes a
 // moment before firing at a new one, only shoots what it can see, in bursts with a little sway,
@@ -219,7 +216,7 @@ class Survivor {
   }
 }
 
-const abilityReady = (p) => (p.char === 'brick' ? p.charges > 0 : p.abilityCd <= 0);
+const abilityReady = (p) => p.charges > 0;
 
 // ---------------------------------------------------------------- helicopter (extraction finale)
 // Drawn over the game in the same hand-drawn style: olive body with a dark outline, glass
@@ -332,30 +329,12 @@ function drawHeli(c, X, Y, u, ang, rot, alt) {
 // rotor thump: low-passed noise chopped at the blade rate, into the game's effects bus
 function rotorSound(A) {
   const ctx = A.ctx;
-  const src = ctx.createBufferSource();
-  src.buffer = A.noise;
-  src.loop = true;
-  const lp = ctx.createBiquadFilter();
-  lp.type = 'lowpass';
-  lp.frequency.value = 420;
-  const chop = ctx.createGain();
-  chop.gain.value = 0.55;
-  const lfo = ctx.createOscillator();
-  lfo.type = 'square';
-  lfo.frequency.value = 11;
-  const depth = ctx.createGain();
-  depth.gain.value = 0.45;
-  lfo.connect(depth).connect(chop.gain);
-  const out = ctx.createGain();
-  out.gain.value = 0;
-  src.connect(lp).connect(chop).connect(out).connect(A.sfxBus);
-  src.start();
-  lfo.start();
+  const { out, sources } = chopLoop(ctx, A.noise, A.sfxBus, { cutoff: 420, chop: 0.55, rate: 11, depth: 0.45 });
   return {
     set: (v, tc = 0.4) => out.gain.setTargetAtTime(v, ctx.currentTime, tc),
     stop() {
       out.gain.setTargetAtTime(0, ctx.currentTime, 0.4);
-      setTimeout(() => (src.stop(), lfo.stop()), 2500);
+      setTimeout(() => sources.forEach((n) => n.stop()), 2500);
     },
   };
 }
@@ -500,10 +479,15 @@ export async function runTrailer(app) {
       app.lobby.unlocked = 5;
       app.lobby.mapId = sc.map;
       app.lobby.mode = 'endless';
-      app.lobby.players = sc.chars.map((char, id) => ({ id, name: ['Ash', 'Kit', 'Moss', 'Juno'][id], char, level: 5 }));
+      app.lobby.players = sc.chars.map((char, id) => ({ id, name: ['Ash', 'Kit', 'Moss', 'Juno'][id] }));
       app.lobbyStart();
       app.closeIntro();
       const s = app.session, g = s.game, r = s.renderer;
+      // each survivor shows up with their skill and a few levels' worth of its web
+      for (const [k, q] of g.players.entries()) {
+        q.webPts += 6;
+        autoAllocate(g, q, sc.chars[k]);
+      }
       document.getElementById('hud').style.display = 'none';
       r.zoom = sc.zoom;
       // the round starts on the next tick, with the game's own spawn points and pacing
@@ -543,7 +527,7 @@ export async function runTrailer(app) {
         for (const [k, q] of g.players.entries()) {
           if (q.state === 'dead') continue; // aboard the helicopter
           q.hp = q.maxHp; // nobody goes down on camera
-          if (q.choices.length) g.pickBoon(q, 0);
+          if (q.webPts > 0) autoAllocate(g, q, sc.chars[k]);
           const w = g.curWeapon(q);
           if (w) w.reserve = 999;
           const inp = brains[k].input(dt);
@@ -552,7 +536,7 @@ export async function runTrailer(app) {
           if (sc.showcase && sceneT >= 0.5 + k * 1.3 && !fired.has(k)) {
             fired.add(k);
             q.abilityCd = 0;
-            if (q.char === 'brick') q.charges = Math.max(1, q.charges);
+            q.charges = Math.max(1, q.charges);
             inp.acts.ability = true;
             chip(q.char);
           } else if (sc.showcase && !fired.has(k)) delete inp.acts.ability; // save it for its turn

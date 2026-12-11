@@ -1,6 +1,9 @@
 // Frame-rate benchmark, only runs when Electron is launched with --perf (npm run perf).
 // Plays the heaviest maps with a large horde and a minigun and reports frame times.
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+import { wait, shot, nearestZombie, pct, avg } from './harness/util.mjs';
+import { autoAllocate } from './game/sim.js';
+
+const SECONDS = 8; // measured per scene
 
 const SCENES = [
   { map: 1, name: 'Harvest Farm (forest)', zoom: 1 },
@@ -12,15 +15,9 @@ const SCENES = [
   { map: 5, name: 'Ground Zero', zoom: 1 },
 ];
 
-function pct(arr, p) {
-  const s = [...arr].sort((a, b) => a - b);
-  return s[Math.min(s.length - 1, Math.floor(s.length * p))] || 0;
-}
-
 export async function runPerf(app, opts = {}) {
   app.smoke = true;
   const report = { ok: true, scenes: [] };
-  const seconds = opts.seconds || 8;
   try {
     app.profile.unlocked = 5;
     for (const sc of SCENES) {
@@ -47,7 +44,7 @@ export async function runPerf(app, opts = {}) {
       s.input.sample = () => {
         p.hp = p.maxHp;
         p.invuln = 99;
-        if (p.choices.length) g.pickBoon(p, 0);
+        if (p.webPts > 0) autoAllocate(g, p, 'rook');
         const w = g.curWeapon(p);
         w.reserve = 999;
         const t = (performance.now() - t0) / 1000;
@@ -59,11 +56,7 @@ export async function runPerf(app, opts = {}) {
             acts.grenade = true;
           }
         }
-        let best = null, bd = Infinity;
-        for (const z of g.zombies) {
-          const d = Math.hypot(z.x - p.x, z.z - p.z);
-          if (d < bd) [best, bd] = [z, d];
-        }
+        const [best, bd] = nearestZombie(g, p);
         return {
           mx: Math.cos(t * 0.5), mz: Math.sin(t * 0.5), ax: best ? best.x : p.x + 3, az: best ? best.z : p.z,
           fire: !!best && bd < 18, use: false, acts,
@@ -84,21 +77,20 @@ export async function runPerf(app, opts = {}) {
       };
       await wait(1500);
       measuring = true;
-      await wait(seconds * 500);
-      await window.native.smokeShot(`perf-${app.profile.settings.graphics}-${SCENES.indexOf(sc)}-map${sc.map}`);
-      await wait(seconds * 500);
+      await wait(SECONDS * 500);
+      await shot(`perf-${app.profile.settings.graphics}-${SCENES.indexOf(sc)}-map${sc.map}`);
+      await wait(SECONDS * 500);
       measuring = false;
       clearInterval(keepHorde);
-      const avg = deltas.reduce((a, b) => a + b, 0) / Math.max(1, deltas.length);
       report.scenes.push({
         scene: sc.name + (opts.vector ? ' [uncached]' : ''),
         loadMs,
-        avgFps: Math.round(1000 / avg),
+        avgFps: Math.round(1000 / avg(deltas)),
         low1Fps: Math.round(1000 / pct(deltas, 0.99)),
         p90Ms: +pct(deltas, 0.9).toFixed(1),
         over25: +((deltas.filter((d) => d > 25).length / Math.max(1, deltas.length)) * 100).toFixed(1) + '%',
         worstFrameMs: Math.round(Math.max(...deltas)),
-        avgCpuMs: +(work.reduce((a, b) => a + b, 0) / Math.max(1, work.length)).toFixed(1),
+        avgCpuMs: +avg(work).toFixed(1),
         p99CpuMs: +pct(work, 0.99).toFixed(1),
         zombies: g.zombies.length,
         quality: r.quality,

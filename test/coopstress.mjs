@@ -1,23 +1,14 @@
 // Co-op stress test: what a team of 4 runs into. Downs, revives (alone and together), bleed-outs,
 // respawns, team wipes, players leaving at awkward moments, every ability at once, bosses, the
 // shared machines, bad network input, and the cost of a 4-player tick and its snapshot.
-import { Game, MAPS } from '../dist/sim.mjs';
+import { MAPS, mulberry32 } from '../dist/sim.mjs';
+import { DT, CHARS, checker, done, makeGame, idle, tick, nearestZombie, pct, avg } from './helpers.mjs';
 
-const DT = 1 / 60;
-const CHARS = ['brick', 'sparks', 'doc', 'rook', 'volt', 'mags'];
-let failures = 0;
-const check = (name, ok, info = '') => {
-  if (!ok) failures++;
-  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info ? '  (' + info + ')' : ''}`);
-};
+// seeded so the bots make the same choices every run
+const botRng = mulberry32(4242);
+const check = checker('  ');
 
-function team(mapId, opts = {}) {
-  const chars = opts.chars || CHARS.slice(0, 4);
-  const players = chars.map((char, id) => ({ id, name: 'P' + id, char, level: opts.level || 5 }));
-  return new Game({ mapId, mode: opts.mode || 'endless', seed: opts.seed || 7, players, unlockedMap: 5 });
-}
-
-const idle = (p, extra = {}) => ({ mx: 0, mz: 0, ax: p.x + 5, az: p.z, fire: false, sprint: false, use: false, acts: {}, ...extra });
+const team = (mapId, opts = {}) => makeGame({ mapId, mode: opts.mode, seed: opts.seed || 7, chars: opts.chars || CHARS.slice(0, 4), names: (i) => 'P' + i });
 
 // a teammate that fights, uses its ability when it can, and runs to revive anyone down
 function bot(g, p) {
@@ -25,34 +16,20 @@ function bot(g, p) {
   if (p.state !== 'alive') return idle(p);
   if (down) {
     const dx = down.x - p.x, dz = down.z - p.z, d = Math.hypot(dx, dz);
-    if (d > 1.5) return idle(p, { mx: dx / d, mz: dz / d, px: undefined });
+    if (d > 1.5) return idle(p, { mx: dx / d, mz: dz / d });
     return idle(p, { use: true });
   }
-  let best = null, bd = Infinity;
-  for (const z of g.zombies) {
-    const d = Math.hypot(z.x - p.x, z.z - p.z);
-    if (d < bd) [best, bd] = [z, d];
-  }
+  const [best, bd] = nearestZombie(g, p, 22);
   const inp = idle(p);
-  if (best && bd < 22) Object.assign(inp, { ax: best.x, az: best.z, fire: true, mx: bd < 4 ? (p.x - best.x) / bd : 0, mz: bd < 4 ? (p.z - best.z) / bd : 0 });
-  if (Math.random() < 0.02) inp.acts.ability = true;
-  if (Math.random() < 0.004) inp.acts.grenade = true;
-  if (Math.random() < 0.01) inp.acts.melee = true;
+  if (best) Object.assign(inp, { ax: best.x, az: best.z, fire: true, mx: bd < 4 ? (p.x - best.x) / bd : 0, mz: bd < 4 ? (p.z - best.z) / bd : 0 });
+  if (botRng() < 0.02) inp.acts.ability = true;
+  if (botRng() < 0.004) inp.acts.grenade = true;
+  if (botRng() < 0.01) inp.acts.melee = true;
   return inp;
 }
 
-function step(g, n, input = bot, keepAlive = false) {
-  for (let i = 0; i < n && !g.result; i++) {
-    for (const p of g.players) {
-      if (keepAlive && p.state === 'alive') p.hp = p.maxHp;
-      const w = g.curWeapon(p);
-      if (w) w.reserve = 999;
-      g.setInput(p.id, input(g, p));
-    }
-    g.update(DT);
-    g.drainEvents();
-  }
-}
+// n ticks of input(g, p) for everyone, until the game ends; everyone has endless ammo
+const step = (g, n, input = bot, keepAlive = false) => tick(g, { ticks: n, input: (p) => input(g, p), until: () => g.result, ammo: true, keepAlive });
 
 const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFinite(p.z) && Number.isFinite(p.hp)) && g.zombies.every((z) => Number.isFinite(z.x) && Number.isFinite(z.z));
 
@@ -261,22 +238,24 @@ for (const chars of [CHARS.slice(0, 4), CHARS.slice(2, 6)]) {
   g.waveState = 'break';
   g.waveT = 0;
   let maxWalls = 0, maxTurrets = 0, threw = null;
+  const per = (kind) => Math.max(0, ...g.players.map((p) => g.structs.filter((st) => st.owner === p.id && st.kind === kind).length));
   try {
-    for (let s = 0; s < 120 * 60 && !g.result; s++) {
-      for (const p of g.players) {
-        if (p.state === 'alive') p.hp = p.maxHp;
+    tick(g, {
+      ticks: 120 * 60,
+      until: () => g.result,
+      keepAlive: true,
+      input: (p, s) => {
         p.abilityCd = 0;
         p.charges = p.maxCharges;
         const inp = bot(g, p);
         inp.acts.ability = s % 30 === p.id * 7;
-        g.setInput(p.id, inp);
-      }
-      g.update(DT);
-      g.drainEvents();
-      const per = (kind) => Math.max(0, ...g.players.map((p) => g.structs.filter((st) => st.owner === p.id && st.kind === kind).length));
-      maxWalls = Math.max(maxWalls, per('wall'));
-      maxTurrets = Math.max(maxTurrets, per('turret'));
-    }
+        return inp;
+      },
+      onTick: () => {
+        maxWalls = Math.max(maxWalls, per('wall'));
+        maxTurrets = Math.max(maxTurrets, per('turret'));
+      },
+    });
   } catch (e) {
     threw = e;
   }
@@ -298,11 +277,7 @@ for (const chars of [CHARS.slice(0, 4), CHARS.slice(2, 6)]) {
   g.curWeapon(short).reserve = 0;
   [short.x, short.z] = [bags[0].x, bags[0].z];
   if (bags[1]) [full.x, full.z] = [bags[1].x, bags[1].z];
-  for (let i = 0; i < 10; i++) {
-    for (const p of g.players) g.setInput(p.id, idle(p));
-    g.update(DT);
-    g.drainEvents();
-  }
+  tick(g, { ticks: 10 });
   const left = g.pickups.filter((k) => k.kind === 'supply');
   check('Mags drops supply bags', bags.length >= 1, bags.length + ' bags');
   check('a teammate short on ammo takes a bag and is restocked', g.curWeapon(short).reserve > 0 && !left.includes(bags[0]));
@@ -330,7 +305,7 @@ for (const m of MAPS) {
 
 {
   // more players, more and tougher zombies
-  const solo = new Game({ mapId: 1, mode: 'endless', seed: 3, players: [{ id: 0, char: 'brick', level: 5 }] });
+  const solo = makeGame({ seed: 3, unlockedMap: 1 });
   const four = team(1, { seed: 3 });
   for (const g of [solo, four]) {
     g.wave = 4;
@@ -416,12 +391,9 @@ for (const m of MAPS) {
       sizes.push(msg.length);
     }
   }
-  const pct = (a, q) => [...a].sort((x, y) => x - y)[Math.floor(a.length * q)];
-  const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
   const kbps = (avg(sizes) * 20) / 1024;
   check('4-player tick stays cheap (round 14, Ground Zero)', pct(ticks, 0.99) < 6, `avg ${avg(ticks).toFixed(2)} ms, p99 ${pct(ticks, 0.99).toFixed(2)} ms, ${g.zombies.length} zombies`);
   check('snapshots stay small enough to send 20×/s to 3 guests', pct(sizes, 0.99) < 24 * 1024, `avg ${(avg(sizes) / 1024).toFixed(1)} KB, p99 ${(pct(sizes, 0.99) / 1024).toFixed(1)} KB, ~${kbps.toFixed(0)} KB/s per guest, serialize p99 ${pct(ser, 0.99).toFixed(2)} ms`);
 }
 
-console.log(failures ? `${failures} FAILED` : 'ALL PASSED');
-process.exit(failures ? 1 : 0);
+done();
