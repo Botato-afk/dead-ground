@@ -7,11 +7,14 @@ import { SKILLS, xpForLevel, waveScale } from '../data/skills.js';
 import { NODES, ROOT_ID, NODE_INDEX, blockReason, modsFor } from '../data/web.js';
 import { CONTAINERS, RESTOCK_CHANCE } from '../data/loot.js';
 import { createWorld } from './mapgen.js';
+import { findSlots, stepQueries, queryLabel, checkWorld } from './modules.js';
 import { FlowField } from './flowfield.js';
 import { mulberry32 } from './rng.js';
 import { moveCircle, cellBlocked, bulletBlocked, circleBlocked, rayGrid, hasLOS, rayCircle, wallCells, clearPath, aimClamp, lobVelocity } from './physics.js';
 
-export { MAPS, getMap, createWorld, mulberry32 };
+export { MAPS, getMap, createWorld, mulberry32, findSlots, checkWorld };
+export { MODULES } from '../data/modules/index.js';
+export { AREAS } from '../data/areas.js';
 export * as WEB from '../data/web.js';
 export { SKILLS, SKILL_IDS } from '../data/skills.js';
 export { quickPickOffer, laneOf, botPick, autoAllocate } from './webfx.js'; // level-up cards (client and bots)
@@ -27,6 +30,9 @@ const STATE_CODE = { alive: 0, down: 1, dead: 2 };
 // co-op XP for a teammate's kill: the base share far away, all of it within full metres
 const TEAM_XP = { base: 0.25, full: 12, fade: 48 };
 const BLEED_TIME = 45; // seconds a downed player can wait for a revive
+// A slot query nothing matches throws in dev builds and tests; a release build logs it and falls back to
+// the first player spawn instead of crashing a run.
+const STRICT_SLOTS = typeof __HARNESS__ === 'undefined' || __HARNESS__;
 const FIELD_SLICE = 3000; // path-field cells expanded per tick (a full rebuild takes a few ticks)
 // upgrade machine: price of the nth purchase (per player) is SHOP_COST + n * SHOP_STEP
 const SHOP_COST = 1500, SHOP_STEP = 1000;
@@ -156,8 +162,10 @@ export function stepMovement(world, sgrid, p, input, dt, speed) {
 }
 
 export class Game {
-  constructor({ mapId, mode = 'story', seed = 1, players, unlockedMap = mapId }) {
-    this.map = getMap(mapId);
+  // map: a map definition to play instead of map `mapId` (tests build variants of a map)
+  constructor({ mapId, map, mode = 'story', seed = 1, players, unlockedMap = mapId }) {
+    this.map = map || getMap(mapId);
+    mapId = this.map.id;
     this.mode = mode;
     this.seed = seed;
     this.rng = mulberry32(seed);
@@ -196,6 +204,8 @@ export class Game {
     players.forEach((pp, i) => this.addPlayer(pp, i));
     this.containers = this.world.spots.loot.map((s, i) => ({ id: i, x: s.x, z: s.z, box: s.box, kind: s.kind, full: true, prog: 0 }));
     this.story = mode === 'story' ? this.map.story : null;
+    // every place the story asks for must exist before the run starts
+    if (this.story) for (const st of this.story.steps) for (const q of stepQueries(st)) if (!findSlots(this.world, q).length) this.missingSlot(q);
     this.stepIdx = -1;
     this.hordeT = 0;
     this.step = null;
@@ -3741,19 +3751,41 @@ export class Game {
     this.beginStep();
   }
 
+  // A random slot matching query q (a tag, or { tag, area?, module? }), preferring ones not in `used`.
+  // A single match uses no randomness, so maps whose story names one place per tag play as before.
+  pickSlot(q, used) {
+    const all = findSlots(this.world, q);
+    const fresh = used ? all.filter((s) => !used.has(s)) : all;
+    const c = fresh.length ? fresh : all;
+    if (!c.length) return this.missingSlot(q);
+    return c.length === 1 ? c[0] : c[this.rng.int(0, c.length - 1)];
+  }
+
+  missingSlot(q) {
+    const msg = `${this.map.name}: no slot matches ${queryLabel(q)}`;
+    if (STRICT_SLOTS) throw new Error(msg);
+    console.error(msg);
+    return this.world.spots.playerSpawn[0];
+  }
+
   beginStep() {
     const step = this.step;
     const ss = (this.ss = { t: 0 });
-    const named = this.world.spots.named;
-    const at = (name) => (named[name] && named[name][0]) || this.world.spots.playerSpawn[0];
+    const at = (q) => this.pickSlot(q);
     for (const d of step.openDoors || []) this.openDoor(d);
     if (step.type === 'collect') {
-      const cands = this.rng.shuffle([...(named[step.spots] || [])]);
+      const cands = this.rng.shuffle([...findSlots(this.world, step.spots)]);
+      if (!cands.length) this.missingSlot(step.spots);
       ss.got = 0;
       ss.need = Math.min(step.count, cands.length);
       for (let k = 0; k < ss.need; k++) this.dropItem(step.item, step.label, cands[k].x, cands[k].z);
     } else if (step.type === 'activate') {
-      ss.stations = step.spots.map((n) => ({ name: n, x: at(n).x, z: at(n).z, prog: 0, done: false }));
+      const used = new Set();
+      ss.stations = step.spots.map((q) => {
+        const s = this.pickSlot(q, used);
+        used.add(s);
+        return { name: typeof q === 'string' ? q : q.tag, x: s.x, z: s.z, prog: 0, done: false };
+      });
     } else if (step.type === 'souls') {
       ss.got = 0;
       ss.need = step.count;
