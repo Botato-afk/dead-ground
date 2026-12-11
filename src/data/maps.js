@@ -1,9 +1,11 @@
-// Campaign maps. Each map: layout builder, 2D theme, crowd size, zombie pool (zombies are equally tough on every map),
-// bosses, and a short story made of objective steps.
+// Campaign maps. Each map: layout (a build(c) function, or areas of modules: see src/game/modules.js),
+// 2D theme, crowd size, zombie pool (zombies are equally tough on every map), bosses, and a short
+// story made of objective steps.
 //
-// Story step types:
-//   collect  { item, label, count, spots: <named spot list> }  walk over items to pick up
-//   activate { spots: [...names], hold, label }                hold E at every station
+// Story step types (each spot is a slot query: a tag such as 'radio', or { tag, area?, module? };
+// a step picks at random among the slots that match, and a query nothing matches is an error):
+//   collect  { item, label, count, spots: <query> }            walk over items to pick up
+//   activate { spots: [...queries], hold, label }               hold E at every station
 //   survive  { time }                                          survive with extra pressure
 //   defend   { spot, radius, time }                            keep a player inside the zone
 //   boss     { zombie, spot, count?, drop? }                   kill it (drop => then pick up item)
@@ -16,6 +18,7 @@
 //
 // Theme (2D renderer): ground/ground2/path colours, `dark` = how night-like the map is (0-1: lit
 // windows, stronger light glow), tree style, ambient particles.
+import { THEMES } from './areas.js';
 
 export const MAPS = [
   // ------------------------------------------------------------------ 1
@@ -26,10 +29,7 @@ export const MAPS = [
     subtitle: 'Day 1 — The outbreak reaches the countryside',
     size: [96, 96],
     crowd: 1.0, // zombies per round vs map 1 (only how many, not how tough)
-    theme: {
-      ground: '#7fb35a', ground2: '#93c266', path: '#c9a66b', water: '#5aa9d6', wall: '#c99b6d', roof: '#b5523b',
-      dark: 0.0, tree: 'oak', particles: 'leaves', floor: '#a0764c',
-    },
+    theme: THEMES.farm,
     zombies: [
       { type: 'walker', weight: 10, minWave: 1 },
       { type: 'runner', weight: 3, minWave: 2 },
@@ -52,120 +52,13 @@ export const MAPS = [
       ],
       outro: 'The chopper lifts off as the horde swarms the helipad. The pilot says downtown is the next safe zone...',
     },
-    build(c) {
-      const { rng } = c;
-      // trails first (decor only)
-      c.path([[48, 95], [48, 78], [46, 66], [47, 56]], 3);
-      c.path([[44, 56], [34, 54], [24, 44], [19, 30], [19, 25]], 2.6);
-      c.path([[52, 55], [62, 55], [70, 52], [78, 50]], 2.6);
-      c.path([[44, 60], [32, 62], [20, 66]], 2.2);
-      c.path([[50, 68], [56, 78], [60, 84]], 2.2);
-      c.path([[62, 34], [64, 40], [62, 46]], 2);
-
-      // farmhouse (open interior so you can see in)
-      c.building(38, 38, 16, 12, { gaps: { s: [[7, 3]], n: [[3, 2]], e: [[5, 2]] }, color: '#d8b48a', floor: '#a0764c' });
-      c.spot('radio', 42, 42);
-      c.solid(47, 43, 3, 1, { kind: 'table', h: 0.9, low: true });
-      c.decor('rug', 45, 45, { w: 4, d: 3, color: '#b5523b' });
-      c.loot('locker', 52, 39, 's');
-      c.loot('crate', 39, 48, 'e');
-      c.lamp(43, 51);
-      c.lamp(49, 51);
-      c.flowers(41, 53, 1.6);
-      c.flowers(52, 53, 1.6);
-      c.lootCar(57, 52, true, '#c0392b');
-
-      // barn
-      c.building(8, 8, 22, 17, { gaps: { s: [[8, 5]], e: [[6, 2]] }, color: '#a8443a', floor: '#8a6a44', h: 2.8 });
-      c.spot('barn', 19, 16);
-      c.loot('rack', 11, 9, 's');
-      c.loot('crate', 27, 10, 's');
-      c.solid(10, 20, 2, 1, { kind: 'hay', h: 1, low: true });
-      c.solid(10, 22, 2, 1, { kind: 'hay', h: 1, low: true });
-      c.solid(24, 21, 2, 2, { kind: 'hay', h: 1, low: true });
-      c.spot('part', 26, 14);
-      c.solid(33, 9, 3, 3, { kind: 'silo', h: 4 });
-      c.solid(33, 14, 3, 3, { kind: 'silo', h: 4 });
-      c.reserve(32, 8, 6, 10);
-      c.solid(34, 22, 3, 2, { kind: 'tractor', h: 1.4 });
-
-      // crop field with fence + scarecrow
-      c.decor('crops', 59, 9, { w: 30, d: 23 });
-      c.fence(57, 7, 90, 7);
-      c.fence(57, 33, 60, 33);
-      c.fence(65, 33, 90, 33);
-      c.fence(57, 8, 57, 18);
-      c.fence(57, 23, 57, 32);
-      c.fence(90, 8, 90, 32);
-      c.reserve(57, 7, 34, 27);
-      c.decor('scarecrow', 74, 20);
-      c.spot('part', 86, 11);
-      c.loot('crate', 60, 30, 'e');
-      c.loot('body', 82, 28);
-
-      // meadow + helipad + windmill
-      c.decor('helipad', 78, 50, {});
-      c.spot('helipad', 78, 50);
-      c.reserve(72, 44, 13, 13);
-      c.flowers(70, 60, 2.5);
-      c.flowers(88, 44, 2);
-      c.solid(62, 45, 3, 3, { kind: 'windmill', h: 5 });
-      c.reserve(61, 44, 5, 5);
-      c.solid(33, 51, 2, 2, { kind: 'well', h: 1.2, low: true });
-
-      // pond with dock and reeds
-      c.pond(75, 72, 9, 6);
-      c.decor('dock', 64, 70, { w: 4, d: 2 });
-      c.loot('body', 64, 65);
-      c.spot('part', 87, 80);
-      c.rock(85, 66, 2, 1);
-      for (let k = 0; k < 10; k++) c.decor('reeds', 66 + rng() * 18, 66 + rng() * 13);
-
-      // tool shed behind debris (rare chest inside)
-      c.building(6, 56, 13, 11, { gaps: { e: [[4, 2]] }, color: '#9a8a6a', floor: '#6a5238' });
-      c.door(18, 61, 1, 2, 750, 'Clear Debris');
-      c.spot('part', 9, 59);
-      c.loot('chest', 8, 64, 'e');
-      c.loot('toolbox', 14, 64);
-
-      // orchard
-      for (let x = 26; x <= 42; x += 4) for (let z = 68; z <= 88; z += 4) c.tree(x, z, 0.8, 'fruit');
-      c.spot('part', 33, 78);
-      c.loot('crate', 24, 84, 'e');
-
-      // camp south-east
-      c.campfire(60, 86);
-      c.solid(57, 86, 2, 1, { kind: 'log', h: 0.5, low: true });
-      c.solid(62, 88, 2, 1, { kind: 'log', h: 0.5, low: true });
-      c.solid(55, 82, 4, 3, { kind: 'tent', h: 1.8 });
-      c.loot('body', 64, 84);
-      c.spot('part', 66, 90);
-
-      // little graveyard
-      for (const [x, z] of [[8, 80], [11, 80], [14, 80], [8, 84], [11, 84], [14, 84], [17, 82]]) c.grave(x, z);
-      c.fence(6, 78, 19, 78);
-      c.loot('crate', 18, 87, 'w');
-      c.loot('body', 22, 40);
-      c.loot('body', 70, 46);
-      c.loot('toolbox', 37, 24);
-      c.loot('crate', 87, 36, 'w');
-      c.loot('body', 10, 46);
-
-      for (const [x, z] of [[48, 58], [46, 59], [50, 59], [48, 61], [44, 58]]) c.spot('playerSpawn', x, z);
-      c.spot('perk', 34, 35, { perk: 'tough' });
-      c.spot('perk', 66, 57, { perk: 'quick' });
-      c.spot('perk', 24, 34, { perk: 'swift' });
-      c.spot('perk', 88, 60, { perk: 'rapid' });
-      c.spot('box', 44, 64);
-      c.spot('box', 22, 50);
-      c.spot('box', 70, 40);
-      c.spot('boonshop', 52, 84);
-      c.forestBorder(4, 0.55);
-      c.scatter(60, (x, z) => c.tree(x, z, 0.8 + rng() * 0.6));
-      c.scatter(40, (x, z) => c.bush(x, z));
-      c.scatter(8, (x, z) => c.rock(x, z, 1 + rng.int(0, 1), 1));
-      for (let k = 0; k < 18; k++) c.flowers(6 + rng() * 84, 6 + rng() * 84, 1 + rng() * 1.5);
-    },
+    // built from modules placed by area data (src/data/areas.js, src/data/modules/farm.js)
+    areas: [
+      { area: 'farmstead', at: [0, 0] },
+      { area: 'woods', at: [0, 64] },
+    ],
+    neighbours: [['farmstead', 'woods']],
+    border: { thickness: 4, density: 0.55 },
   },
 
   // ------------------------------------------------------------------ 2

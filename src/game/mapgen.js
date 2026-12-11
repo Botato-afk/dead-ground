@@ -1,8 +1,12 @@
-// Builds a deterministic world (collision grid + render description + named spots)
-// from a map definition's build() function.
+// Builds a deterministic world (collision grid + render description + slots) from a map
+// definition: either its own build(c) function, or its areas (see modules.js).
 import { mulberry32 } from './rng.js';
+import { addSlot, withShapes } from './builders.js';
+import { buildAreas } from './modules.js';
 
-export function createWorld(mapDef) {
+// raw: leave slots where they were put instead of moving each to the nearest free cell (tests use it
+// to check that modules put their slots on free cells in the first place)
+export function createWorld(mapDef, { raw = false } = {}) {
   const [W, H] = mapDef.size;
   const world = {
     id: mapDef.id,
@@ -15,6 +19,14 @@ export function createWorld(mapDef) {
     lights: [],
     doors: [],
     spots: { playerSpawn: [], box: [], perk: [], forge: null, boonshop: null, zspawn: [], named: {}, loot: [] },
+    // every slot with its tags, area and module: what objectives look up (findSlots in modules.js)
+    slots: [],
+    // areas [{ key, name, tier, x0, z0, x1, z1, theme, zombies, roles, neighbours }], placed modules
+    // [{ key, id, area, x0, z0, x1, z1, theme, doors }] and ground themes [{ x0, z0, x1, z1, theme }],
+    // x1 / z1 exclusive. A map built by hand has no areas and one region: the whole map.
+    areas: [],
+    modules: [],
+    regions: [{ x0: 0, z0: 0, x1: W, z1: H, theme: mapDef.theme }],
     theme: mapDef.theme,
   };
   const rng = mulberry32(mapDef.id * 7919 + 13);
@@ -30,11 +42,13 @@ export function createWorld(mapDef) {
     world.grid[z * W + W - 1] = 1;
   }
 
-  mapDef.build(ctx);
-  finalizeSpots(world, rng);
+  if (mapDef.areas) buildAreas(ctx, world, mapDef);
+  else mapDef.build(ctx);
+  if (!raw) finalizeSpots(world, rng);
   return world;
 }
 
+// The world-coordinate build context: primitives here, shared shapes from builders.js
 function makeCtx(world, rng) {
   const { W, H, grid, reserved } = world;
   const inb = (x, z) => x >= 0 && z >= 0 && x < W && z < H;
@@ -51,77 +65,20 @@ function makeCtx(world, rng) {
       mark(x, z, w, d, low ? 3 : 1);
       world.solids.push({ x, z, w, d, h: o.h ?? (low ? 1 : 3), kind: o.kind || 'box', color: o.color, low, ...o.extra });
     },
-    block(x, z, w, d, o = {}) {
-      ctx.solid(x, z, w, d, { kind: 'building', h: o.h ?? rng.range(2.2, 3.4), color: o.color, extra: { roof: o.roof } });
-      ctx.reserve(x - 1, z - 1, w + 2, d + 2);
-    },
-    // Roofless building whose walls have gaps (doorways) per side, offsets along the side.
-    building(x, z, w, d, o = {}) {
-      const h = Math.min(o.h ?? 2.4, 2.8);
-      const color = o.color;
-      const gaps = o.gaps || {};
-      const kind = o.kind || 'wall';
-      const runs = (side, len, emit) => {
-        let start = -1;
-        for (let k = 0; k <= len; k++) {
-          const inGap = k < len && (gaps[side] || []).some(([off, l]) => k >= off && k < off + l);
-          const here = k < len && !inGap;
-          if (here && start < 0) start = k;
-          if (!here && start >= 0) {
-            emit(start, k - start);
-            start = -1;
-          }
-        }
-      };
-      runs('n', w, (s, l) => ctx.solid(x + s, z, l, 1, { h, color, kind }));
-      runs('s', w, (s, l) => ctx.solid(x + s, z + d - 1, l, 1, { h, color, kind }));
-      runs('w', d - 2, (s, l) => ctx.solid(x, z + 1 + s, 1, l, { h, color, kind }));
-      runs('e', d - 2, (s, l) => ctx.solid(x + w - 1, z + 1 + s, 1, l, { h, color, kind }));
-      world.decor.push({ kind: 'floor', x: x + 0.5, z: z + 0.5, w: w - 1, d: d - 1, color: o.floor });
-      ctx.reserve(x - 1, z - 1, w + 2, d + 2);
-    },
-    // Axis-aligned straight wall line between two cells (inclusive)
-    wall(x1, z1, x2, z2, o = {}) {
-      const x = Math.min(x1, x2), z = Math.min(z1, z2);
-      ctx.solid(x, z, Math.abs(x2 - x1) + 1, Math.abs(z2 - z1) + 1, { h: Math.min(o.h ?? 2.6, 2.8), color: o.color, kind: o.kind || 'wall', low: o.low });
-      ctx.reserve(x - 1, z - 1, Math.abs(x2 - x1) + 3, Math.abs(z2 - z1) + 3);
-    },
-    fence(x1, z1, x2, z2, o = {}) {
-      ctx.wall(x1, z1, x2, z2, { h: 1.1, kind: o.kind || 'fence', low: true, color: o.color });
-    },
-    tree(x, z, s = 1, variant) {
-      if (!inb(x, z) || grid[z * W + x] !== 0) return false;
-      ctx.solid(x, z, 1, 1, { kind: 'tree', h: 4, extra: { s, variant } });
-      return true;
-    },
-    rock(x, z, w = 2, d = 2) {
-      ctx.solid(x, z, w, d, { kind: 'rock', h: 1.4 });
-    },
-    car(x, z, horizontal = true, color) {
-      const w = horizontal ? 4 : 2, d = horizontal ? 2 : 4;
-      ctx.solid(x, z, w, d, { kind: 'car', h: 1.4, color: color ?? rng.pick([0x8a2020, 0x2a4a8a, 0x4a4a4a, 0xa0a0a0, 0x2a6a3a, 0xc0a040]), extra: { horizontal } });
-    },
-    crate(x, z) {
-      ctx.solid(x, z, 1, 1, { kind: 'crate', h: 1, low: true });
-    },
-    barrel(x, z) {
-      ctx.solid(x, z, 1, 1, { kind: 'barrel', h: 1.1, low: true });
-    },
-    water(x, z, w, d) {
-      ctx.solid(x, z, w, d, { kind: 'water', h: 0.05, low: true });
-      ctx.reserve(x - 1, z - 1, w + 2, d + 2);
-    },
     decor(kind, x, z, o = {}) {
       world.decor.push({ kind, x, z, ...o });
     },
-    light(x, z, color = 0xffd8a0, intensity = 30, distance = 14, y = 4) {
-      world.lights.push({ x, z, color, intensity, distance, y });
+    glow(x, z, props) {
+      world.lights.push({ x, z, ...props });
     },
     reserve(x, z, w, d) {
       for (let j = z; j < z + d; j++) for (let i = x; i < x + w; i++) if (inb(i, j)) reserved[j * W + i] = 1;
     },
     clear(x, z, w, d) {
       mark(x, z, w, d, 0);
+    },
+    open(x, z) {
+      return inb(x, z) && grid[z * W + x] === 0;
     },
     free(x, z, w = 1, d = 1) {
       for (let j = z; j < z + d; j++) {
@@ -135,13 +92,9 @@ function makeCtx(world, rng) {
       mark(x, z, w, d, 2);
       world.doors.push({ id: world.doors.length, x, z, w, d, cost, label, open: false });
     },
+    // a spot on a map built by hand: a slot whose one tag is its type
     spot(type, x, z, extra) {
-      const s = { x, z, ...extra };
-      if (type === 'forge' || type === 'boonshop') world.spots[type] = s;
-      else if (world.spots[type]) world.spots[type].push(s);
-      else (world.spots.named[type] = world.spots.named[type] || []).push(s);
-      ctx.reserve(Math.floor(x) - 1, Math.floor(z) - 1, 3, 3);
-      return s;
+      return addSlot(ctx, world, [type], x, z, extra);
     },
     // Searchable loot container. Props (rack/locker/crate/chest) occupy cell (x,z) and are
     // searched from the neighbouring cell on side `face`; body/toolbox lie on the ground.
@@ -175,37 +128,6 @@ function makeCtx(world, rng) {
     path(points, width = 2.4, style = 'dirt') {
       world.decor.push({ kind: 'trail', points, width, style });
     },
-    bush(x, z) {
-      if (!ctx.free(x, z)) return false;
-      ctx.solid(x, z, 1, 1, { kind: 'bush', h: 0.8, low: true });
-      return true;
-    },
-    flowers(x, z, r = 2) {
-      world.decor.push({ kind: 'flowers', x, z, r });
-    },
-    campfire(x, z) {
-      ctx.solid(x, z, 1, 1, { kind: 'campfire', h: 0.5, low: true });
-      world.lights.push({ x: x + 0.5, z: z + 0.5, color: 0xffa040, intensity: 1, distance: 7, flicker: true });
-      ctx.reserve(x - 1, z - 1, 3, 3);
-    },
-    lamp(x, z, color = 0xffd890) {
-      ctx.solid(x, z, 1, 1, { kind: 'lamp', h: 2.5, low: true });
-      world.lights.push({ x: x + 0.5, z: z + 0.5, color, intensity: 1, distance: 6 });
-    },
-    grave(x, z) {
-      ctx.solid(x, z, 1, 1, { kind: 'grave', h: 0.8, low: true });
-    },
-    // Place `n` things at random free cells inside an area, using placer(x,z) -> bool
-    scatter(n, placer, area = [1, 1, W - 2, H - 2], tries = n * 20) {
-      let placed = 0;
-      for (let t = 0; t < tries && placed < n; t++) {
-        const x = Math.floor(area[0] + rng() * area[2]);
-        const z = Math.floor(area[1] + rng() * area[3]);
-        if (!ctx.free(x, z)) continue;
-        if (placer(x, z) !== false) placed++;
-      }
-      return placed;
-    },
     // Dense tree belt around the map edge
     forestBorder(thickness = 4, density = 0.55, fn) {
       const place = fn || ((x, z) => ctx.tree(x, z, 0.8 + rng() * 0.6));
@@ -219,7 +141,7 @@ function makeCtx(world, rng) {
       }
     },
   };
-  return ctx;
+  return withShapes(ctx);
 }
 
 function nearestFree(world, x, z) {
@@ -246,10 +168,11 @@ function finalizeSpots(world, rng) {
     s.z = p.z;
   };
   const { spots } = world;
-  [spots.playerSpawn, spots.box, spots.perk, spots.loot].forEach((list) => list.forEach(fix));
-  fix(spots.forge);
-  fix(spots.boonshop);
-  Object.values(spots.named).forEach((list) => list.forEach(fix));
+  // a slot can sit in several lists (world.slots, spots.named.radio, spots.named.station …): move it once
+  const all = new Set([...world.slots, ...spots.playerSpawn, ...spots.box, ...spots.perk, ...spots.loot, ...Object.values(spots.named).flat()]);
+  if (spots.forge) all.add(spots.forge);
+  if (spots.boonshop) all.add(spots.boonshop);
+  all.forEach(fix);
 
   // Zombie spawn points: evenly spread free cells (they claw out of the ground anywhere)
   const { W, H, grid } = world;
