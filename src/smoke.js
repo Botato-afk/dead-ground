@@ -204,7 +204,7 @@ export async function runSmoke(app) {
       app.closeIntro();
       const s = app.session;
       const g = s.game;
-      g.waveT = 0.3;
+      g.calmT = 0.3;
       const p = g.players[0];
       p.weapons[1] = g.makeWeapon(m.newWeapons[0], false, m.id - 1);
       p.cur = 1;
@@ -538,7 +538,7 @@ export async function runSmoke(app) {
       k++;
       ws.send(JSON.stringify({ d: { t: 'in', mx: 1, mz: 0, ax: startX + 10, az: startZ, fire: true, use: false, acts: k === 5 ? { ability: true } : {}, px: startX + Math.min(4, k * 0.1), pz: startZ, moving: true } }));
     }, 33);
-    g.waveT = 0.2;
+    g.calmT = 0.2;
     app.session.input.sample = () => botInput(g, 0, performance.now() / 1000);
     await wait(4000);
     clearInterval(iv);
@@ -581,7 +581,7 @@ export async function runSmoke(app) {
       { id: 7, name: 'Me', skill: 'rook', points: 1 },
     ];
     const hostGame = new Game({ mapId: 4, mode: 'story', seed: 77, players });
-    hostGame.waveT = 0.2;
+    hostGame.calmT = 0.2;
     const fakeNet = { toHost: (d) => hostGame.setInput(7, d), toClients() {}, close() {} };
     app.startSession({ role: 'client', net: fakeNet, localId: 7, mapId: 4, mode: 'story', players });
     app.closeIntro();

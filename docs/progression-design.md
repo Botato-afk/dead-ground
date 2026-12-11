@@ -167,7 +167,7 @@ The per-run skill web (`docs/skill-web-design.md`) assumes a roguelike run that 
 - **Build order** (each step ends playable with tests passing):
   1. **Engine for a big map:** pathing limited to a range around players, lazy ground painting, snapshots culled by distance, themes per area.
   2. **Module system:** module, area and map data, tagged slots, and one old map ported to prove it.
-  3. **Threat and continuous spawning,** plus `threatScale` and "once per objective" in the skill web.
+  3. **Threat and continuous spawning,** plus `threatScale` and "once per objective" in the skill web. Includes the downed and respawn rules, since respawning used to happen at round starts. **Built:** `THREAT` in `sim.js` holds its constants (creep, calm, ambient share, roaming packs, respawn wait).
   4. **Objectives on tags, the vote, and run flow:** start, finale offer, boss, evac, overtime.
   5. **The other areas, ported:** the nine-area map.
   6. **Salvage score UI, loot formula, lobby and menus,** and removing endless, story and debris doors.

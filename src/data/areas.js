@@ -5,8 +5,8 @@
 // area, so destinations change between runs (checked by test/moduletest.mjs).
 
 const FARM_POOL = [
-  { type: 'walker', weight: 10, minWave: 1 },
-  { type: 'runner', weight: 3, minWave: 2 },
+  { type: 'walker', weight: 10, minThreat: 1 },
+  { type: 'runner', weight: 3, minThreat: 2 },
 ];
 
 export const THEMES = {

@@ -3,7 +3,7 @@
 import { WEAPONS, weaponStats, weaponsForMap, FORGE, FORGE2, FORGE_DMG, FORGE_BOSS, RARITY, rollRarity } from '../data/weapons.js';
 import { ZOMBIES, POWERUPS, PERKS } from '../data/zombies.js';
 import { MAPS, getMap } from '../data/maps.js';
-import { SKILLS, xpForLevel, waveScale } from '../data/skills.js';
+import { SKILLS, xpForLevel, threatScale } from '../data/skills.js';
 import { NODES, ROOT_ID, NODE_INDEX, blockReason, modsFor } from '../data/web.js';
 import { CONTAINERS, RESTOCK_CHANCE } from '../data/loot.js';
 import { createWorld } from './mapgen.js';
@@ -30,7 +30,23 @@ const WSTAT_CACHE = new WeakMap();
 const STATE_CODE = { alive: 0, down: 1, dead: 2 };
 // co-op XP for a teammate's kill: the base share far away, all of it within full metres
 const TEAM_XP = { base: 0.25, full: 12, fade: 48 };
-const BLEED_TIME = 45; // seconds a downed player can wait for a revive
+// Threat: how dangerous the run is right now (docs/progression-design.md). It rises a step with
+// every objective done and creeps up over time, so waiting around isn't free. It replaces rounds:
+// zombies come continuously, objectives with a horde push harder, a roaming pack turns up every so
+// often, and after each objective there's a short calm before the spawning picks up again.
+//   creep        threat per minute (endless has no objectives, so it creeps faster)
+//   calm         seconds without spawns after an objective (firstCalm at the start of a run)
+//   ambient      share of the spawn cap filled while nothing is pushing (hordes and packs fill it all)
+//   roam / pack  seconds between roaming packs, and a pack's size as a share of an old round's count
+//   respawn      seconds a player who gave up waits, at most (an objective done brings them back sooner)
+//   giveUp       seconds a downed player holds E to give up
+export const THREAT = {
+  start: 1, step: 1, creep: 0.25, creepEndless: 0.6,
+  calm: 15, firstCalm: 8, ambient: 0.75, roam: [75, 120], pack: 0.35,
+  respawn: 60, giveUp: 2,
+};
+// downed players crawl at this share of their walking speed
+export const CRAWL = 0.25;
 // A slot query nothing matches throws in dev builds and tests; a release build logs it and falls back to
 // the first player spawn instead of crashing a run.
 const STRICT_SLOTS = typeof __HARNESS__ === 'undefined' || __HARNESS__;
@@ -192,14 +208,16 @@ export class Game {
     this.strikes = [];
     this.events = [];
     this.weaponPool = weaponsForMap(mode === 'endless' ? Math.max(unlockedMap, mapId) : mapId).filter((w) => w !== 'pistol');
-    this.wave = 0;
-    this.waveState = 'break';
-    this.waveT = 8;
-    this.toSpawn = 0;
+    this.threat = THREAT.start;
+    this.threatStep = Math.floor(this.threat); // the last whole level reached (onThreatStep)
+    this.creep = mode === 'endless' ? THREAT.creepEndless : THREAT.creep;
+    this.calmT = THREAT.firstCalm;
+    this.objN = 0; // objectives done, what "once per objective" counts
     this.spawnT = 0;
-    this.spawnInterval = 2;
+    this.roamT = THREAT.roam[1];
+    this.pack = 0; // zombies left in a roaming pack
     this.maxAlive = 24;
-    this.powerupsThisWave = 0;
+    this.powerupsThisStep = 0;
     this.instakill = 0;
     this.double = 0;
     this.result = null;
@@ -214,7 +232,6 @@ export class Game {
     // every place the story asks for must exist before the run starts
     if (this.story) for (const st of this.story.steps) for (const q of stepQueries(st)) if (!findSlots(this.world, q).length) this.missingSlot(q);
     this.stepIdx = -1;
-    this.hordeT = 0;
     this.step = null;
     this.ss = null;
     if (this.story) this.startStep(0);
@@ -595,7 +612,8 @@ export class Game {
       if (src.length) this.field.begin(src, this.sgrid, FIELD_RANGE);
     }
     this.field.run(this.field.ready ? FIELD_SLICE : Infinity);
-    this.updateWaves(dt);
+    this.updateThreat(dt);
+    this.updateSpawns(dt);
     this.updateZombies(dt);
     this.updateProjectiles(dt);
     this.updateStructs(dt);
@@ -611,16 +629,84 @@ export class Game {
     }
   }
 
+  // ------------------------------------------------------------ downed and dead
+  // a downed player drags themselves along (zombies ignore downed players)
+  crawl(p, input, dt) {
+    if (input.px !== undefined) {
+      if (Number.isFinite(input.px) && Number.isFinite(input.pz) && (input.tp === undefined || input.tp === p.tp)) {
+        p.x = Math.max(1, Math.min(this.world.W - 1, input.px));
+        p.z = Math.max(1, Math.min(this.world.H - 1, input.pz));
+      }
+    } else {
+      stepMovement(this.world, this.sgrid, p, input, dt, playerSpeed(p, this.curWeapon(p).id) * CRAWL);
+    }
+    if (Number.isFinite(input.ax) && Number.isFinite(input.az)) p.ang = Math.atan2(input.az - p.z, input.ax - p.x);
+  }
+
+  giveUpPlayer(p) {
+    p.state = 'dead';
+    p.deadAt = this.time;
+    p.giveUp = 0;
+    p.revive = 0;
+    this.emit({ k: 'msg', s: p.name + ' gave up', sub: 'Back when this objective is done, or within ' + THREAT.respawn + 's' });
+  }
+
+  // back in the fight, between the living players, with a gun that fits the threat
+  respawnPlayer(p) {
+    const alive = this.players.filter((q) => q.state === 'alive');
+    if (!alive.length) return false;
+    const cx = alive.reduce((a, q) => a + q.x, 0) / alive.length, cz = alive.reduce((a, q) => a + q.z, 0) / alive.length;
+    let at = null;
+    // a ring around the team's middle, a step out so nobody lands on a teammate
+    for (let r = 1.5; r <= 12 && !at; r += 1.5) {
+      for (let k = 0; k < 12; k++) {
+        const x = cx + Math.cos((k / 12) * Math.PI * 2) * r, z = cz + Math.sin((k / 12) * Math.PI * 2) * r;
+        if (!circleBlocked(this.world, this.sgrid, x, z, PLAYER_R + 0.1, true)) {
+          at = { x, z };
+          break;
+        }
+      }
+    }
+    at = at || { x: alive[0].x, z: alive[0].z };
+    p.state = 'alive';
+    p.x = at.x;
+    p.z = at.z;
+    p.tp++;
+    // perks went when they went down; max health from levels and the web stays
+    p.hp = p.maxHp = p.baseMaxHp;
+    const w = this.respawnGun();
+    w.reserve = this.wstat(p, w).reserve;
+    p.weapons = [w, null];
+    p.cur = 0;
+    p.reloadT = 0;
+    p.invuln = 3;
+    p.revive = 0;
+    p.giveUp = 0;
+    this.emit({ k: 'msg', s: p.name + ' has respawned' });
+    return true;
+  }
+
+  // a random gun for a respawn: rarity grows with the threat but stops at Rare
+  respawnGun() {
+    const rarity = Math.min(2, rollRarity(this.rng, this.threat * 0.1));
+    const pool = this.gunsFor(rarity);
+    const wid = pool.length ? this.rng.weighted(pool, (w) => WEAPONS[w].boxWeight || 1) : 'pistol';
+    return this.makeWeapon(wid, 0, rarity);
+  }
+
   // ------------------------------------------------------------ player update
   updatePlayer(p, dt) {
     const input = p.input;
     const acts = p.acts;
     p.acts = {};
     if (Array.isArray(acts.alloc)) for (const id of acts.alloc.slice(0, 8)) this.allocate(p, id);
-    if (p.state === 'dead') return;
+    if (p.state === 'dead') {
+      if (this.time - p.deadAt >= THREAT.respawn) this.respawnPlayer(p);
+      return;
+    }
     if (p.state === 'down') {
-      p.bleed -= dt;
       if (p.selfRevive) {
+        p.bleed -= dt;
         if (p.bleed <= 0) {
           p.selfRevive = false;
           this.revivePlayer(p, null);
@@ -629,10 +715,10 @@ export class Game {
         }
         return;
       }
-      if (p.bleed <= 0) {
-        p.state = 'dead';
-        this.emit({ k: 'msg', s: p.name + ' bled out', sub: 'They will respawn next round' });
-      }
+      // no bleed-out: crawl, wait for a teammate, or hold E to give up
+      this.crawl(p, input, dt);
+      p.giveUp = input.use ? (p.giveUp || 0) + dt : 0;
+      if (p.giveUp >= THREAT.giveUp) this.giveUpPlayer(p);
       return;
     }
     if (p.burnT > 0 && this.inField(p.x, p.z, (fx) => fx.has('stimPack'))) p.burnT = 0; // Stim Pack puts it out
@@ -1083,7 +1169,7 @@ export class Game {
       // Special Rounds: incendiary bullets
       if (kind === 'bullet' && p.buffs && p.buffs.special > this.time) {
         z.burn = Math.max(z.burn || 0, 3);
-        z.burnDps = 12 * waveScale(this.wave);
+        z.burnDps = 12 * threatScale(this.threat);
         z.burnBy = p.id;
       }
       if (kind === 'bullet' && p.fx.has('tracerRounds')) (z.traced || (z.traced = {}))[p.id] = this.time + 4;
@@ -1174,7 +1260,7 @@ export class Game {
       for (const n of [...this.zombies]) {
         if (!canHit(n) || dist2(n.x, n.z, z.x, z.z) > (2 + n.r) * (2 + n.r)) continue;
         this.stunZombie(n, 0.5, p);
-        this.damageZombie(n, 40 * waveScale(this.wave), p.id, 'shock');
+        this.damageZombie(n, 40 * threatScale(this.threat), p.id, 'shock');
       }
     }
     // soul steps: kills near the collector feed it
@@ -1197,8 +1283,8 @@ export class Game {
       for (const q of this.players) if (q !== p) this.givePoints(q, z.boss ? 1000 : 400);
       this.spawnPowerup(z.x + 1, z.z, 'maxammo');
       this.emit({ k: 'msg', s: z.def.name + ' defeated!' });
-    } else if (this.powerupsThisWave < 4 && this.rng() < 0.03) {
-      this.powerupsThisWave++;
+    } else if (this.powerupsThisStep < 4 && this.rng() < 0.03) {
+      this.powerupsThisStep++;
       this.spawnPowerup(z.x, z.z, this.rng.pick(Object.keys(POWERUPS)));
     }
   }
@@ -1217,7 +1303,7 @@ export class Game {
       if (hits >= 2) break;
       hits++;
       const zx = z.x, zz = z.z;
-      this.damageZombie(z, KNIFE_DMG * this.damageMult(p) * (1 + 0.05 * (this.wave - 1)), p.id, 'melee');
+      this.damageZombie(z, KNIFE_DMG * this.damageMult(p) * (1 + 0.05 * (this.threat - 1)), p.id, 'melee');
       this.emit({ k: 'h', x: zx, z: zz });
     }
   }
@@ -1230,7 +1316,7 @@ export class Game {
     this.projs.push({
       id: this.nextId++, kind: 'frag', owner: 'p', pid: p.id, x: p.x, y: 1.2, z: p.z,
       ...lobVelocity(dx, dz, T, g, 1.2), g,
-      dmg: (200 + 50 * this.wave) * (1 + (p.mods.grenadeDmg || 0)) * (p.fx.has('sparePins') && this.time - (p.lastDrop ?? -9) < 5 ? 1.25 : 1), splash: 4, life: 1.7, fuse: true, r: 0.2,
+      dmg: (200 + 50 * this.threat) * (1 + (p.mods.grenadeDmg || 0)) * (p.fx.has('sparePins') && this.time - (p.lastDrop ?? -9) < 5 ? 1.25 : 1), splash: 4, life: 1.7, fuse: true, r: 0.2,
     });
     this.emit({ k: 'sfx', s: 'throw', x: p.x, z: p.z });
   }
@@ -1255,7 +1341,7 @@ export class Game {
 
   // nodes that work while you move: Thunderhead (moving), Slipstream (sprinting); and Rook's gunship
   updateMotion(p, dt) {
-    const scale = waveScale(this.wave);
+    const scale = threatScale(this.threat);
     // Lifeline: tethered to the most hurt ally within 12m (lowest share of health)
     if (p.fx.has('lifeline')) {
       let best = null, bf = Infinity;
@@ -1355,7 +1441,7 @@ export class Game {
     }
     if (p.charges <= 0) return this.emit({ k: 'sfx', s: 'nope', p: p.id, x: p.x, z: p.z });
     const st = this.abilityStats(p);
-    const scale = waveScale(this.wave);
+    const scale = threatScale(this.threat);
     const ax = p.input.ax, az = p.input.az;
     // Surge: every fourth use hits twice as hard
     const surge = p.fx.has('surge') && (p.surgeN || 0) % 4 === 3;
@@ -1653,11 +1739,11 @@ export class Game {
     const h = this.hazards.find((h) => {
       if (h.kind !== 'heal' || h.pid === q.id || dist2(q.x, q.z, h.x, h.z) >= h.r * h.r) return false;
       const o = this.playerById(h.pid);
-      return o && o.fx.has('miracle') && o.miracleWave !== this.wave;
+      return o && o.fx.has('miracle') && o.miracleAt !== this.encounter;
     });
     if (!h) return false;
     const o = this.playerById(h.pid);
-    o.miracleWave = this.wave;
+    o.miracleAt = this.encounter;
     this.revivePlayer(q, o);
     this.emit({ k: 'msg', s: 'MIRACLE', sub: o.name + ' saved ' + q.name });
     return true;
@@ -1838,7 +1924,7 @@ export class Game {
     const o = this.playerById(k.pid);
     if (!o || k.grabbed) return;
     if (o.fx.has('stockpile')) this.refundCharge(o, 0.4 / (k.of || 1));
-    if (o.fx.has('cookOff')) this.explode(k.x, k.z, 3, 150 * waveScale(this.wave), { pid: o.id });
+    if (o.fx.has('cookOff')) this.explode(k.x, k.z, 3, 150 * threatScale(this.threat), { pid: o.id });
   }
 
   // add `frac` of each weapon's max reserve (and optionally top up magazines)
@@ -1912,7 +1998,7 @@ export class Game {
   // one of your Strike shells lands
   shellLand(s) {
     const o = this.playerById(s.pid);
-    const fx = o ? o.fx : NO_FX, scale = waveScale(this.wave);
+    const fx = o ? o.fx : NO_FX, scale = threatScale(this.threat);
     if (s.follow && !s.follow.dead) [s.x, s.z] = [s.follow.x, s.follow.z];
     let dmg = s.dmg;
     // Fire Mission: close to where another of your shells landed lately
@@ -1983,7 +2069,7 @@ export class Game {
         this.hazards.push({ id: this.nextId++, kind: 'rubble', x: s.x, z: s.z, r: r + 0.8, t: 8, pid: o.id });
       }
       if (o.fx.has('splinterBurst')) {
-        const dmg = 200 * waveScale(this.wave);
+        const dmg = 200 * threatScale(this.threat);
         this.emit({ k: 'boom', x: s.x, z: s.z, r: 3 });
         for (const z of [...this.zombies]) {
           if (z.dead || cellDist(s, z.x, z.z) > 3 + z.r) continue;
@@ -2462,8 +2548,8 @@ export class Game {
         this.emit({ k: 'msg', s: 'LAST STAND', sub: p.name + ' is getting back up!' });
       } else if (this.players.length > 1 && others) {
         p.state = 'down';
-        p.bleed = BLEED_TIME;
         p.revive = 0;
+        p.giveUp = 0;
         this.emit({ k: 'msg', s: p.name + ' is down!', sub: 'Hold E near them to revive' });
       } else if (this.players.length === 1 && !p.secondWindUsed) {
         // solo players get one automatic self-revive per game
@@ -2474,22 +2560,29 @@ export class Game {
         this.emit({ k: 'msg', s: 'SECOND WIND', sub: 'Getting back up... this only happens once!' });
       } else {
         p.state = this.players.length > 1 ? 'down' : 'dead';
-        p.bleed = BLEED_TIME;
+        p.revive = 0;
+        p.giveUp = 0;
+        p.deadAt = this.time;
       }
       this.emit({ k: 'sfx', s: 'down', x: p.x, z: p.z });
     }
   }
 
+  // what "once per objective" counts: objectives done (endless, with none, counts threat levels)
+  get encounter() {
+    return this.story ? this.objN : this.threatStep;
+  }
+
   // Last Line (Brick capstone): you or an ally within 8m of a Brick holding it would go down. Walls
-  // burst up around them for 6s and they're immune for 2s instead. Once per wave for each player.
+  // burst up around them for 6s and they're immune for 2s instead. Once per objective for each player.
   lastLine(q) {
-    if (q.lastLineWave === this.wave) return false;
+    if (q.lastLineAt === this.encounter) return false;
     const o = this.players.find((b) => b.state === 'alive' && b.fx.has('lastLine') && Math.hypot(b.x - q.x, b.z - q.z) <= 8);
     if (!o) return false;
-    q.lastLineWave = this.wave;
+    q.lastLineAt = this.encounter;
     q.hp = 1;
     q.invuln = 2;
-    const st = this.abilityStats(o), scale = waveScale(this.wave);
+    const st = this.abilityStats(o), scale = threatScale(this.threat);
     const cx = Math.floor(q.x), cz = Math.floor(q.z), cells = [];
     for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) if (Math.max(Math.abs(dx), Math.abs(dz)) === 2 && this.cellFreeForStruct(cx + dx, cz + dz)) cells.push([cx + dx, cz + dz]);
     if (cells.length) {
@@ -2529,7 +2622,7 @@ export class Game {
       }
       const u = this.playerById(b.user);
       // rarity first: guns with a minimum rarity only turn up on rolls that high
-      b.rarity = rollRarity(this.rng, 1 + this.wave * 0.06, 1);
+      b.rarity = rollRarity(this.rng, 1 + this.threat * 0.06, 1);
       const pool = this.weaponPool.filter((w) => (WEAPONS[w].minRarity || 0) <= b.rarity && !(u && u.weapons.some((x) => x && x.id === w)));
       b.wid = this.rng.weighted(pool.length ? pool : this.gunsFor(b.rarity), (w) => WEAPONS[w].boxWeight || 1);
       b.state = 'offer';
@@ -2595,7 +2688,7 @@ export class Game {
     const base = { id: this.nextId++, x, z, fx: c.x, fz: c.z };
     let rarity = -1;
     if (roll === 'weapon') {
-      rarity = rollRarity(this.rng, def.luck + this.wave * 0.06, def.minRarity || 0);
+      rarity = rollRarity(this.rng, def.luck + this.threat * 0.06, def.minRarity || 0);
       const wid = this.rng.weighted(this.gunsFor(rarity), (w) => (WEAPONS[w].map === this.map.id ? 3 : 1));
       this.pickups.push({ ...base, kind: 'weapon', wid, rarity, t: 150 });
     } else if (roll === 'cash') {
@@ -2693,71 +2786,84 @@ export class Game {
     }
   }
 
-  // ------------------------------------------------------------ waves
-  updateWaves(dt) {
-    // horde steps keep zombies coming, between rounds too, until the step is done
-    if (this.step && this.step.horde && !this.ss.waiting && this.wave > 0) {
-      this.hordeT -= dt;
-      if (this.hordeT <= 0 && this.regularCount() < this.maxAlive) {
-        this.hordeT = this.spawnInterval * 1.4;
-        this.spawnRegular();
-      }
+  // ------------------------------------------------------------ threat and spawning
+  updateThreat(dt) {
+    this.threat += (this.creep * dt) / 60;
+    while (Math.floor(this.threat) > this.threatStep) {
+      this.threatStep++;
+      this.onThreatStep();
     }
-    if (this.waveState === 'break') {
-      this.waveT -= dt;
-      if (this.waveT <= 0) this.startWave();
+  }
+
+  // set the threat outright (tests, harnesses), without the whole-level effects
+  setThreat(t) {
+    this.threat = t;
+    this.threatStep = Math.floor(t);
+  }
+
+  // each whole threat level: some searched containers restock, grenades, a fresh powerup allowance;
+  // endless brings its bosses on the 5th levels and minibosses on every 3rd from 6
+  onThreatStep() {
+    const t = this.threatStep;
+    this.powerupsThisStep = 0;
+    for (const c of this.containers) if (!c.full && this.rng() < RESTOCK_CHANCE) c.full = true;
+    for (const p of this.players) this.addGrenades(p, 2);
+    if (this.mode === 'endless') {
+      if (t % 5 === 0) this.spawnBossNear(this.map.boss);
+      else if (t % 3 === 0 && t >= 6) this.spawnBossNear(this.map.miniboss || 'brute');
+    }
+    this.emit({ k: 'threat', t });
+  }
+
+  // an objective is done: a threat step, a calm to regroup in, and the dead come back
+  objectiveDone() {
+    this.objN++;
+    this.threat += THREAT.step;
+    this.calmT = THREAT.calm;
+    for (const p of this.players) if (p.state === 'dead') this.respawnPlayer(p);
+  }
+
+  // how many regular zombies a round at this threat would have sent (the base for spawn numbers)
+  roundSize() {
+    return (5 + this.threat * 3) * ZOMBIE_COUNT * this.map.crowd * (1 + 0.6 * (this.n - 1));
+  }
+
+  // most regular zombies alive at once: the old mid-round density, times frac
+  spawnCap(frac) {
+    const full = Math.min(64, 20 + this.threat + 6 * (this.n - 1), Math.max(8, Math.ceil(this.roundSize() * 0.45)));
+    return Math.max(4, Math.round(full * frac));
+  }
+
+  // seconds between spawns at this threat
+  spawnGap() {
+    return Math.max(0.75, 2.2 - this.threat * 0.08) / ZOMBIE_COUNT / this.map.crowd / (1 + 0.35 * (this.n - 1));
+  }
+
+  // zombies come continuously. Horde objectives fill the cap and come faster, and every 75-120s a
+  // roaming pack comes through on top of the usual. Nothing spawns during a calm.
+  updateSpawns(dt) {
+    if (this.calmT > 0) {
+      this.calmT -= dt;
       return;
     }
-    if (this.toSpawn > 0) {
-      this.spawnT -= dt;
-      if (this.spawnT <= 0 && this.regularCount() < this.maxAlive) {
-        this.spawnT = this.spawnInterval * (0.7 + this.rng() * 0.6);
-        if (this.spawnRegular()) this.toSpawn--;
-      }
-    } else if (!this.regularCount()) {
-      this.waveState = 'break';
-      this.waveT = 10;
-      this.emit({ k: 'waveEnd', w: this.wave });
+    this.roamT -= dt;
+    if (this.roamT <= 0) {
+      this.roamT = THREAT.roam[0] + this.rng() * (THREAT.roam[1] - THREAT.roam[0]);
+      this.pack = Math.round(this.roundSize() * THREAT.pack);
+      this.emit({ k: 'roam' });
     }
+    const horde = !!(this.step && this.step.horde && !this.ss.waiting);
+    const pushed = horde || this.pack > 0;
+    this.maxAlive = this.spawnCap(pushed ? 1 : THREAT.ambient);
+    this.spawnT -= dt;
+    if (this.spawnT > 0 || this.regularCount() >= this.maxAlive) return;
+    this.spawnT = this.spawnGap() * (horde ? 0.7 : 1) * (this.pack > 0 ? 0.35 : 1) * (0.7 + this.rng() * 0.6);
+    if (this.spawnRegular() && this.pack > 0) this.pack--;
   }
 
   // zombies that aren't bosses or minibosses
   regularCount() {
     return this.zombies.filter((z) => !z.boss && !z.mini).length;
-  }
-
-  startWave() {
-    this.wave++;
-    const n = this.n;
-    this.waveState = 'active';
-    this.toSpawn = Math.round((5 + this.wave * 3) * ZOMBIE_COUNT * this.map.crowd * (1 + 0.6 * (n - 1))) + Math.max(0, this.wave - 11) * 2;
-    // spawns trickle in across the round, and at most ~45% of it is alive at once,
-    // so a single Kaboom can't wipe most of a late wave
-    this.spawnInterval = Math.max(0.75, 2.2 - this.wave * 0.08) / ZOMBIE_COUNT / this.map.crowd / (1 + 0.35 * (n - 1));
-    this.maxAlive = Math.min(64, 20 + this.wave + 6 * (n - 1), Math.max(8, Math.ceil(this.toSpawn * 0.45)));
-    this.spawnT = 1;
-    this.powerupsThisWave = 0;
-    for (const c of this.containers) if (!c.full && this.rng() < RESTOCK_CHANCE) c.full = true;
-    for (const p of this.players) {
-      this.addGrenades(p, 2);
-      if (p.state === 'dead') {
-        const sp = this.world.spots.playerSpawn[0];
-        p.state = 'alive';
-        p.x = sp.x;
-        p.z = sp.z;
-        p.tp++;
-        p.hp = p.maxHp = p.baseMaxHp;
-        p.weapons = [this.makeWeapon('pistol'), null];
-        p.cur = 0;
-        p.invuln = 3;
-        this.emit({ k: 'msg', s: p.name + ' has respawned' });
-      }
-    }
-    if (this.mode === 'endless') {
-      if (this.wave % 5 === 0) this.spawnBossNear(this.map.boss);
-      else if (this.wave % 3 === 0 && this.wave >= 6) this.spawnBossNear(this.map.miniboss || 'brute');
-    }
-    this.emit({ k: 'wave', w: this.wave });
   }
 
   pickSpawnPoint(minD = 9, maxD = 42) {
@@ -2786,8 +2892,8 @@ export class Game {
   spawnRegular() {
     const sp = this.pickSpawnPoint();
     if (!sp) return false;
-    const pool = this.map.zombies.filter((e) => e.minWave <= this.wave);
-    const e = this.rng.weighted(pool, (x) => x.weight + (x.type !== 'walker' ? Math.min(4, this.wave * 0.25) : 0));
+    const pool = this.map.zombies.filter((e) => e.minThreat <= this.threat);
+    const e = this.rng.weighted(pool, (x) => x.weight + (x.type !== 'walker' ? Math.min(4, this.threat * 0.25) : 0));
     // hunt steps: the quarry turns up a lot more while it is being hunted
     const hunt = this.step && this.step.type === 'hunt' && !this.ss.waiting && this.rng() < 0.35;
     this.spawnZombie(hunt ? this.step.zombie : e.type, sp.x + (this.rng() - 0.5) * 0.6, sp.z + (this.rng() - 0.5) * 0.6);
@@ -2820,17 +2926,17 @@ export class Game {
     let hp;
     if (def.fixedHp) {
       hp = def.hp * (1 + 0.75 * (n - 1));
-      if (this.mode === 'endless') hp *= 0.6 + 0.08 * this.wave;
+      if (this.mode === 'endless') hp *= 0.6 + 0.08 * this.threat;
     } else if (def.egg || def.clone) {
-      hp = def.hp * (1 + 0.5 * (n - 1)) * (1 + 0.05 * this.wave);
+      hp = def.hp * (1 + 0.5 * (n - 1)) * (1 + 0.05 * this.threat);
     } else {
-      hp = def.hp * (1 + 0.16 * (this.wave - 1)) * (1 + 0.35 * (n - 1));
+      hp = def.hp * (1 + 0.16 * (this.threat - 1)) * (1 + 0.35 * (n - 1));
     }
-    // damage: +4% a round, up to double by round 26
-    const dm = def.fixedHp ? 1 : 1 + Math.min(1, 0.04 * (this.wave - 1));
+    // damage: +4% a threat level, up to double at 26
+    const dm = def.fixedHp ? 1 : 1 + Math.min(1, 0.04 * (this.threat - 1));
     const speed = def.fixedHp
       ? def.speed
-      : Math.min(ZOMBIE_SPEED_CAP, def.speed * (0.9 + this.rng() * 0.2) * (1 + Math.min(0.45, 0.025 * (this.wave - 1))));
+      : Math.min(ZOMBIE_SPEED_CAP, def.speed * (0.9 + this.rng() * 0.2) * (1 + Math.min(0.45, 0.025 * (this.threat - 1))));
     const zb = {
       id: this.nextId++, type, def, x, z, r: def.radius, cr: Math.min(def.radius, 0.45), ang: this.rng() * Math.PI * 2,
       hp, maxHp: hp, speed, damage: def.damage * dm, dm,
@@ -3007,7 +3113,7 @@ export class Game {
               tgt.burnDps = z.def.ignite.dps * z.dm;
             }
             this.hurtPlayer(tgt, this.zdmg(z));
-            if (tgt.mods.thorns) this.damageZombie(z, tgt.mods.thorns * waveScale(this.wave), tgt.id, 'spikes');
+            if (tgt.mods.thorns) this.damageZombie(z, tgt.mods.thorns * threatScale(this.threat), tgt.id, 'spikes');
           }
           z.atkCd = z.def.attackRate;
         }
@@ -3114,7 +3220,7 @@ export class Game {
     this.damageStruct(s, z.damage * (z.boss || z.mini ? 4 : 1.5));
     const o = this.playerById(s.owner);
     const fx = o ? o.fx : NO_FX;
-    const scale = waveScale(this.wave);
+    const scale = threatScale(this.threat);
     if (s.spikes) {
       this.damageZombie(z, s.spikes * scale, s.owner, 'spikes');
       if (fx.has('splinters')) this.slowZombie(z, 'splinters', 0.2, 1);
@@ -3758,11 +3864,11 @@ export class Game {
   }
 
   // ------------------------------------------------------------ story
-  // Story steps run alongside the rounds instead of driving them (like COD's Easter-egg
-  // quests): rounds come and go on their own, and a step can
-  //   round: N      wait until round N before it starts (its items only appear then)
-  //   nextRound     start when the next round begins (bosses tear out at a round start)
-  //   horde         keep zombies spawning until it is done
+  // Story steps are the run's objectives: each one done steps the threat up and starts a calm
+  // (objectiveDone). A step can
+  //   threat: N     wait until the threat reaches N before it starts (its items only appear then)
+  //   afterCalm     start once the calm after the last objective is over (bosses tear out then)
+  //   horde         fill the spawn cap and spawn faster until it is done
   //   timeLimit     (activate) finish every station within this many seconds of the first
   // and 'souls' steps need kills near a collector, 'hunt' steps kills of one zombie type, 'deliver'
   // steps carrying an item to a zone, and 'escort' steps a drone that only moves with someone near.
@@ -3770,9 +3876,8 @@ export class Game {
     const step = this.story.steps[i];
     this.stepIdx = i;
     this.step = step;
-    const waitRound = Math.max(step.round || 0, step.nextRound ? this.wave + 1 : 0);
-    if (this.wave < waitRound) {
-      this.ss = { t: 0, waiting: true, waitRound };
+    if (this.threat < (step.threat || 0) || (step.afterCalm && this.calmT > 0)) {
+      this.ss = { t: 0, waiting: true };
       this.emit({ k: 'obj', s: step.text, i });
       return;
     }
@@ -3897,6 +4002,7 @@ export class Game {
       this.emit({ k: 'end', r: 'win' });
       return;
     }
+    this.objectiveDone();
     this.startStep(this.stepIdx + 1);
   }
 
@@ -3912,7 +4018,7 @@ export class Game {
     const step = this.step, ss = this.ss;
     if (!step) return;
     if (ss.waiting) {
-      if (this.wave >= ss.waitRound) this.beginStep();
+      if (this.threat >= (step.threat || 0) && !(step.afterCalm && this.calmT > 0)) this.beginStep();
       return;
     }
     ss.t += dt;
@@ -4023,7 +4129,7 @@ export class Game {
     const step = this.step, ss = this.ss;
     const o = { text: step.text, prog: '', mk: [], zone: null, i: this.stepIdx, n: this.story.steps.length };
     if (ss.waiting) {
-      o.prog = ss.waitRound === this.wave + 1 ? 'Begins when the next round starts' : 'Begins on round ' + ss.waitRound;
+      o.prog = this.threat < (step.threat || 0) ? 'Begins at threat ' + step.threat : 'Begins shortly';
     } else if (step.type === 'collect') {
       o.prog = ss.got + ' / ' + ss.need;
       for (const k of this.pickups) if (k.kind === 'item') o.mk.push([k.x, k.z, 0]);
@@ -4070,10 +4176,7 @@ export class Game {
     for (const z of this.zombies) if ((z.boss || z.mini) && z.state !== 'rise') bossList.push([z.id, z.def.name, r2(z.hp / z.maxHp), z.boss ? 1 : 0]);
     return {
       t: r2(this.time),
-      wave: this.wave,
-      ws: this.waveState === 'break' ? 0 : 1,
-      wt: Math.ceil(this.waveT),
-      left: this.toSpawn + this.regularCount(),
+      th: Math.floor(this.threat * 10) / 10,
       P: this.players.map((p) => ({
         id: p.id, n: p.name, c: p.char, x: r2(p.x), z: r2(p.z), a: r2(p.ang), hp: Math.ceil(p.hp), mh: p.maxHp,
         s: STATE_CODE[p.state], w: p.weapons.map((w) => (w ? [w.id, w.forged || 0, w.mag, w.reserve, w.rarity || 0, this.wstat(p, w).mag, w.fkills || 0] : null)), cw: p.cur,
@@ -4082,7 +4185,7 @@ export class Game {
         sk: p.skill, wb: p.webWire || (p.webWire = webWire(p.web)), wp: p.webPts,
         pts: p.points, k: p.kills, cd: r2(p.abilityCd), cdm: p.abilityMax || 1, ch: p.charges, chm: p.maxCharges, g: p.grenades,
         pk: Object.keys(p.perks), rl: p.reloadT > 0 ? r2(1 - p.reloadT / p.reloadMax) : -1, pr: p.prompt, pp: r2(p.promptProg), ps: r2(p.promptRate || 0), rs: p.reloadT > 0 ? r2(1 / p.reloadMax) : 0,
-        bl: r2(p.bleed), rv: r2(p.revive), iv: p.invuln > 0 ? 1 : 0, mv: p.moving ? 1 : 0, ...(p.spdBuff ? { sb: p.spdBuff } : {}), ...(p.gunshipT > 0 ? { gs: r2(p.gunshipA) } : {}), ...(p.chargedShots ? { cs: p.chargedShots } : {}), ...(p.tether >= 0 && p.fx.has('lifeline') ? { lt: p.tether } : {}),
+        bl: r2(p.bleed), rv: r2(p.revive), ...(p.giveUp > 0 ? { gu: r2(p.giveUp / THREAT.giveUp) } : {}), ...(p.selfRevive ? { sr: 1 } : {}), ...(p.state === 'dead' ? { rs: Math.max(0, Math.ceil(p.deadAt + THREAT.respawn - this.time)) } : {}), iv: p.invuln > 0 ? 1 : 0, mv: p.moving ? 1 : 0, ...(p.spdBuff ? { sb: p.spdBuff } : {}), ...(p.gunshipT > 0 ? { gs: r2(p.gunshipA) } : {}), ...(p.chargedShots ? { cs: p.chargedShots } : {}), ...(p.tether >= 0 && p.fx.has('lifeline') ? { lt: p.tether } : {}),
         tp: p.tp, er: p.earned, dn: p.downs, rvs: p.revives, sh: Math.ceil(p.shield), bn: p.burnT > 0 ? 1 : 0,
       })),
       Z: this.zombies.map((z) => [

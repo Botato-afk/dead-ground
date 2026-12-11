@@ -1560,7 +1560,7 @@ export class Renderer {
     if (knife < 1) this.drawKnife(o, knife);
     if (p.s === 0 && w && w[1]) this.gunDust(o, FORGE_FX[w[1]]);
     if (p.id !== view.localId) {
-      const tag = p.s === 1 ? `${p.n} — DOWN ${Math.ceil(p.bl)}s` : p.n;
+      const tag = p.s === 1 ? `${p.n} — DOWN` : p.n;
       this.label(o.x, o.z, 2.9, tag, p.s === 1 ? '#ff8070' : '#a8d4ff', 999, p.hp / p.mh);
     }
   }
@@ -2285,10 +2285,10 @@ export class Renderer {
         c.font = `700 ${fs * 0.9}px Fredoka, Segoe UI`;
         c.fillStyle = col;
         if (type === 4) {
-          // the revive icon beside the arrow, with the distance and the bleed-out countdown
+          // the revive icon beside the arrow, with the distance
           this.reviveIcon(tx, ty - u * 0.55, u * 0.3, blink);
           c.fillStyle = col;
-          c.fillText(`${d}m · ${Math.ceil(bleed)}s`, tx, ty + u * 0.15);
+          c.fillText(`${d}m`, tx, ty + u * 0.15);
         } else c.fillText(d + 'm', tx, ty);
       }
     }

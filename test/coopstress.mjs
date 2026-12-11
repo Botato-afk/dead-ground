@@ -1,4 +1,4 @@
-// Co-op stress test: what a team of 4 runs into. Downs, revives (alone and together), bleed-outs,
+// Co-op stress test: what a team of 4 runs into. Downs, revives (alone and together), giving up,
 // respawns, team wipes, players leaving at awkward moments, every ability at once, bosses, the
 // shared machines, bad network input, and the cost of a 4-player tick and its snapshot.
 import { MAPS, mulberry32, cullSnapshot } from '../dist/sim.mjs';
@@ -41,7 +41,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
   b.x = a.x + 1;
   b.z = a.z;
   g.hurtPlayer(a, 9999);
-  check('a teammate going down is downed, not dead', a.state === 'down' && a.bleed > 40);
+  check('a teammate going down is downed, not dead', a.state === 'down');
   check('no Second Wind in co-op', !a.selfRevive);
   const before = b.points;
   let t = 0;
@@ -97,18 +97,18 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 }
 
 {
-  // nobody comes: bleed out, sit out the round, respawn with a pistol at the next one
+  // nobody comes: they wait (no bleed-out), give up, and come back within a minute with one gun
   const g = team(1);
   step(g, 30, (g, p) => idle(p));
   const a = g.players[0];
   a.weapons[1] = g.makeWeapon('ar');
   g.hurtPlayer(a, 9999);
-  step(g, Math.ceil(46 / DT), (g, p) => idle(p), true);
-  check('bleeding out leaves them dead (not a team loss)', a.state === 'dead' && !g.result);
-  g.waveState = 'break';
-  g.waveT = 0;
-  step(g, 2, (g, p) => idle(p), true);
-  check('dead players respawn when the next round starts', a.state === 'alive' && a.weapons[0].id === 'pistol' && !a.weapons[1]);
+  step(g, Math.ceil(90 / DT), (g, p) => idle(p), true);
+  check('a downed teammate nobody reaches stays down (no bleed-out)', a.state === 'down' && !g.result);
+  step(g, Math.ceil(2.1 / DT), (g, p) => idle(p, p === a ? { use: true } : {}), true);
+  check('giving up leaves them dead (not a team loss)', a.state === 'dead' && !g.result);
+  step(g, Math.ceil(61 / DT), (g, p) => idle(p), true);
+  check('a player who gave up respawns within 60 s, with one gun', a.state === 'alive' && !!a.weapons[0] && !a.weapons[1]);
 }
 
 {
@@ -141,8 +141,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 // ------------------------------------------------------------ leaving at awkward moments
 {
   const g = team(2);
-  g.waveState = 'break';
-  g.waveT = 0;
+  g.calmT = 0; // spawning starts now
   step(g, Math.ceil(20 / DT), bot, true);
   const leaver = g.players[3];
   const chasing = g.zombies.filter((z) => z.target === leaver).length;
@@ -234,9 +233,8 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 // ------------------------------------------------------------ everything at once
 for (const chars of [CHARS.slice(0, 4), CHARS.slice(2, 6)]) {
   const g = team(5, { chars });
-  g.wave = 9;
-  g.waveState = 'break';
-  g.waveT = 0;
+  g.setThreat(9.999); // threat 10 on the next ticks: endless brings Patient Zero
+  g.calmT = 0;
   let maxWalls = 0, maxTurrets = 0, threw = null;
   const per = (kind) => Math.max(0, ...g.players.map((p) => g.structs.filter((st) => st.owner === p.id && st.kind === kind).length));
   try {
@@ -287,9 +285,8 @@ for (const chars of [CHARS.slice(0, 4), CHARS.slice(2, 6)]) {
 // ------------------------------------------------------------ bosses with a full team
 for (const m of MAPS) {
   const g = team(m.id, { mode: 'endless', seed: m.id });
-  g.wave = 4;
-  g.waveState = 'break';
-  g.waveT = 0;
+  g.setThreat(4.999); // threat 5 on the next ticks: endless brings the map's boss
+  g.calmT = 0;
   let threw = null, sawBoss = false;
   try {
     for (let s = 0; s < 90 * 60 && !g.result; s++) {
@@ -304,16 +301,12 @@ for (const m of MAPS) {
 }
 
 {
-  // more players, more and tougher zombies
+  // more players, more zombies at once, coming faster
   const solo = makeGame({ seed: 3, unlockedMap: 1 });
   const four = team(1, { seed: 3 });
-  for (const g of [solo, four]) {
-    g.wave = 4;
-    g.waveState = 'break';
-    g.waveT = 0;
-    g.update(DT);
-  }
-  check('a 4-player round has more zombies than solo', four.toSpawn > solo.toSpawn * 2, `${solo.toSpawn} solo, ${four.toSpawn} with 4`);
+  for (const g of [solo, four]) g.setThreat(4);
+  check('4 players face a higher spawn cap than solo', four.spawnCap(1) > solo.spawnCap(1) * 1.5, `${solo.spawnCap(1)} solo, ${four.spawnCap(1)} with 4`);
+  check('...and faster spawns', four.spawnGap() < solo.spawnGap() * 0.6, `${solo.spawnGap().toFixed(2)} s solo, ${four.spawnGap().toFixed(2)} s with 4`);
 }
 
 // ------------------------------------------------------------ bad network input
@@ -356,9 +349,8 @@ for (const m of MAPS) {
   const sliced = Float32Array.from(g.field.dist);
   g.field.compute(g.players, g.sgrid);
   check('a field built over several ticks matches one built at once', sliced.every((v, i) => v === g.field.dist[i]), `${ticks + 1} slices`);
-  g.wave = 6;
-  g.waveState = 'break';
-  g.waveT = 0;
+  g.setThreat(6);
+  g.calmT = 0;
   step(g, Math.ceil(20 / DT), (g, p) => idle(p), true);
   const near = g.zombies.filter((z) => Math.min(...g.players.map((p) => Math.hypot(p.x - z.x, p.z - z.z))) < 3).length;
   check('zombies still reach the players', near > 0, `${near} of ${g.zombies.length} within 3 m after 20 s`);
@@ -367,10 +359,11 @@ for (const m of MAPS) {
 // ------------------------------------------------------------ cost of a full 4-player game
 {
   const g = team(5, { seed: 11 });
-  g.wave = 14;
-  g.waveState = 'break';
-  g.waveT = 0;
-  step(g, Math.ceil(30 / DT), bot, true); // let the round fill up
+  // threat 14 with the spawn cap full (a roaming pack that never ends)
+  g.setThreat(14);
+  g.calmT = 0;
+  g.pack = 1e9;
+  step(g, Math.ceil(30 / DT), bot, true); // let it fill up
   const ticks = [], sizes = [], ser = [], fulls = [];
   for (let s = 0; s < 60 * 60 && !g.result; s++) {
     for (const p of g.players) {
@@ -394,7 +387,7 @@ for (const m of MAPS) {
     }
   }
   const kbps = (avg(sizes) * 20) / 1024;
-  check('4-player tick stays cheap (round 14, Ground Zero)', pct(ticks, 0.99) < 6, `avg ${avg(ticks).toFixed(2)} ms, p99 ${pct(ticks, 0.99).toFixed(2)} ms, ${g.zombies.length} zombies`);
+  check('4-player tick stays cheap (threat 14, Ground Zero)', pct(ticks, 0.99) < 6, `avg ${avg(ticks).toFixed(2)} ms, p99 ${pct(ticks, 0.99).toFixed(2)} ms, ${g.zombies.length} zombies`);
   check('snapshots stay small enough to send 20×/s to 3 guests', pct(sizes, 0.99) < 24 * 1024, `avg ${(avg(sizes) / 1024).toFixed(1)} KB, p99 ${(pct(sizes, 0.99) / 1024).toFixed(1)} KB, ~${kbps.toFixed(0)} KB/s per guest, serialize p99 ${pct(ser, 0.99).toFixed(2)} ms, unculled p99 ${(pct(fulls, 0.99) / 1024).toFixed(1)} KB`);
 }
 

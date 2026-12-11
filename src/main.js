@@ -192,7 +192,7 @@ class App {
     const s = this.session;
     if (!s) return `${this.screen} screen`;
     const snap = s.snap;
-    return `in game: ${s.map.name}, ${s.opts.mode}, ${s.role}, ${snap ? snap.P.length : '?'} players, round ${snap ? snap.wave : '?'}`;
+    return `in game: ${s.map.name}, ${s.opts.mode}, ${s.role}, ${snap ? snap.P.length : '?'} players, threat ${snap ? snap.th : '?'}`;
   }
 
   // Saves an error as a bug report ("My reports" lists it) and sends it. Repeats of the same error
@@ -863,7 +863,7 @@ class App {
     const p = this.profile;
     // rewards
     const kills = me ? me.k : 0;
-    let salvage = kills * 2 + snap.wave * 15 + Math.floor((me ? me.er : 0) / 100);
+    let salvage = kills * 2 + Math.floor(snap.th) * 15 + Math.floor((me ? me.er : 0) / 100);
     if (mode === 'story') salvage += snap.steps * 40 + (win ? 300 * m.id : 0);
     p.salvage += salvage;
     p.stats.kills += kills;
@@ -877,7 +877,7 @@ class App {
         unlockedNew = true;
       }
     }
-    if (mode === 'endless') p.best[m.id] = Math.max(p.best[m.id] || 0, snap.wave);
+    if (mode === 'endless') p.best[m.id] = Math.max(p.best[m.id] || 0, Math.floor(snap.th));
     this.save();
 
     $('#overlay-pause').classList.remove('show');
@@ -893,8 +893,8 @@ class App {
     }
     const title = $('#end-title');
     title.className = win ? 'win' : 'lose';
-    title.textContent = win ? (m.id === 5 ? 'YOU SURVIVED' : 'ESCAPED!') : mode === 'endless' ? `SURVIVED ${snap.wave} ROUNDS` : 'YOU DIED';
-    $('#end-text').textContent = win ? m.story.outro + (m.id === 5 ? ' — Thanks for playing DEAD GROUND.' : '') : mode === 'endless' ? `Best on ${m.name}: round ${p.best[m.id]}` : `The horde overran ${m.name} on round ${snap.wave}.`;
+    title.textContent = win ? (m.id === 5 ? 'YOU SURVIVED' : 'ESCAPED!') : mode === 'endless' ? `REACHED THREAT ${Math.floor(snap.th)}` : 'YOU DIED';
+    $('#end-text').textContent = win ? m.story.outro + (m.id === 5 ? ' — Thanks for playing DEAD GROUND.' : '') : mode === 'endless' ? `Best on ${m.name}: threat ${p.best[m.id]}` : `The horde overran ${m.name} at threat ${Math.floor(snap.th)}.`;
     $('#end-stats').innerHTML = `<table><tr><th>Survivor</th><th>Character</th><th>Kills</th><th>Points earned</th><th>Downs</th><th>Revives</th></tr>
       ${snap.P.map((q) => `<tr><td>${esc(q.n)}</td><td>${charOf(q.c).name}</td><td>${q.k}</td><td>${q.er}</td><td>${q.dn}</td><td>${q.rvs}</td></tr>`).join('')}</table>`;
     $('#end-reward').innerHTML = `+${salvage} Salvage earned (total ${p.salvage})${unlockedNew ? `<br>🔓 Unlocked: ${getMap(m.id + 1).name}` : ''}`;

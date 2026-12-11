@@ -9,7 +9,7 @@ export const SKILLS = {
   brick: {
     passive: '+25 max health',
     mods: { maxHp: 25 },
-    // walls: HP grows +10% per wave like every zombie-facing number; spikes live in the spike lane
+    // walls: HP grows +10% per threat level like every zombie-facing number; spikes live in the spike lane
     base: { wallHp: 460, charges: 4, cooldown: 18.5, spikes: 0, length: 3, maxWalls: 4 },
   },
   sparks: {
@@ -47,6 +47,6 @@ export function xpForLevel(rank) {
   return 70 + rank * 50;
 }
 
-// Zombie-facing numbers (skill damage, wall and turret HP, field burn) grow 10% per wave.
-// Healing, shields and ammo stay flat because player health doesn't grow with waves.
-export const waveScale = (wave) => 1 + 0.1 * Math.max(0, wave - 1);
+// Zombie-facing numbers (skill damage, wall and turret HP, field burn) grow 10% per threat level.
+// Healing, shields and ammo stay flat because player health doesn't grow with the threat.
+export const threatScale = (threat) => 1 + 0.1 * Math.max(0, threat - 1);

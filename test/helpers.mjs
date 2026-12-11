@@ -34,8 +34,10 @@ export function makeGame({ mapId = 1, mode = 'endless', seed, chars = ['brick'],
   }));
   const g = new Game({ mapId, mode, seed, players, unlockedMap });
   if (quiet) {
-    g.wave = 5;
-    g.waveT = 1e9;
+    // threat 5 (the old round 5), held there: no creep, and a calm that never ends (no spawns)
+    g.setThreat(5);
+    g.creep = 0;
+    g.calmT = 1e9;
   }
   return g;
 }

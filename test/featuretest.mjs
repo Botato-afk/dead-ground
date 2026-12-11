@@ -73,7 +73,7 @@ for (let m = 1; m <= 5; m++) {
 // 2c) runners stay faster than walkers but never outrun a walking player
 {
   const g = quiet(1);
-  g.wave = 40;
+  g.setThreat(40);
   const runner = g.spawnZombie('runner', 10, 10, false), walker = g.spawnZombie('walker', 10, 12, false);
   check('runner speed capped', runner.speed > walker.speed && runner.speed <= 5.4 * 0.9 + 1e-9, `runner ${runner.speed.toFixed(2)}, walker ${walker.speed.toFixed(2)}`);
 }
@@ -101,12 +101,39 @@ for (let m = 1; m <= 5; m++) {
   check('ray pierces 3 with rayhit, no boom', hits === 3 && !ev.some((e) => e.k === 'boom'), `rayhits=${hits}`);
 }
 
-// 5) downed teammates get 45 s
+// 5) downed players don't bleed out: they crawl, and can hold E to give up
 {
   const g = quiet(1, 2);
-  const [a] = g.players;
+  const [a, b] = g.players;
   g.hurtPlayer(a, 9999);
-  check('bleed time 45s', a.state === 'down' && a.bleed === 45);
+  run(g, 120);
+  check('no bleed-out: still down after 2 minutes', a.state === 'down');
+  const x0 = a.x, walk = 5.4; // a walking player's pace with a pistol
+  run(g, 1, (p) => idle(p, p === a ? { mx: 1 } : {}));
+  const crawled = a.x - x0;
+  check('downed players crawl at a quarter of walking pace', crawled > walk * 0.15 && crawled < walk * 0.3, `${crawled.toFixed(2)} m in 1 s`);
+  run(g, 1.5, (p) => idle(p, p === a ? { use: true } : {}));
+  check('holding E for less than 2 s does not give up', a.state === 'down' && a.giveUp > 1);
+  run(g, 0.6, (p) => idle(p, p === a ? { use: true } : {}));
+  check('holding E for 2 s gives up', a.state === 'dead' && !g.result);
+  run(g, 59);
+  check('a player who gave up waits', a.state === 'dead');
+  b.x = 30;
+  b.z = 30;
+  run(g, 1.2);
+  check('...and respawns within 60 s, next to the living, with a gun and full reserve', a.state === 'alive' && Math.hypot(a.x - b.x, a.z - b.z) > 1 && Math.hypot(a.x - b.x, a.z - b.z) < 13 && !!a.weapons[0] && a.weapons[0].reserve > 0, `${a.weapons[0]?.id} at ${Math.hypot(a.x - b.x, a.z - b.z).toFixed(1)} m`);
+  check('respawn keeps max health from levels, drops perks', a.maxHp === a.baseMaxHp && !Object.keys(a.perks).length);
+  // the respawn gun stays at Rare or below, whatever the threat
+  g.setThreat(60);
+  const rars = Array.from({ length: 200 }, () => g.respawnGun().rarity);
+  check('respawn guns are never Epic or Legendary', Math.max(...rars) <= 2 && rars.some((r) => r === 2), `max ${Math.max(...rars)}`);
+  // an objective done brings the dead back at once
+  const s = makeGame({ mapId: 1, mode: 'story', seed: 5, chars: ['volt', 'doc'], names: (i) => 'P' + i });
+  const [c] = s.players;
+  s.hurtPlayer(c, 9999);
+  s.giveUpPlayer(c);
+  s.completeStep();
+  check('an objective done respawns the dead', c.state === 'alive');
 }
 
 // 6) the upgrade machine sells skill points, and the price rises
@@ -322,24 +349,25 @@ for (let m = 3; m <= 5; m++) {
   check('rarity floors', !guns(1).some((w) => ['gl', 'raygun', 'minigun', 'tesla'].includes(w)) && guns(2).includes('gl') && !guns(2).includes('tesla') && guns(3).includes('minigun') && guns(3).includes('tesla'));
 }
 
-// 14) story steps run alongside the rounds (map 2: brute at next round, timed substations,
-// souls, horde defend, boss gated to round 6)
+// 14) story steps are the run's objectives (map 2: brute after the calm, timed substations,
+// souls, horde defend, boss gated to threat 6)
 {
   const g = makeGame({ mapId: 2, mode: 'story', seed: 5, chars: ['volt'], names: 'P' });
   const p = g.players[0];
-  check('next-round step waits', g.ss.waiting && g.ss.waitRound === 1 && !g.zombies.some((z) => z.type === 'brute'));
-  g.startWave();
-  run(g, DT);
-  check('next-round step starts with the round', !g.ss.waiting && g.zombies.some((z) => z.type === 'brute'));
-  // finishing a step no longer starts a round
-  const w = g.wave;
+  check('an after-calm step waits for the calm', g.ss.waiting && g.calmT > 0 && !g.zombies.some((z) => z.type === 'brute'));
+  check('nothing spawns during the calm', (run(g, g.calmT - 0.5), g.zombies.length === 0));
+  run(g, 0.6);
+  check('the after-calm step starts when the calm ends', !g.ss.waiting && g.zombies.some((z) => z.type === 'brute'));
+  // finishing a step: a threat step up, and a new calm
+  const t = g.threat;
   for (const z of [...g.zombies]) if (z.type === 'brute') g.damageZombie(z, 1e9, p.id, 'bullet');
   run(g, DT);
   const drop = g.pickups.find((k) => k.kind === 'item');
   p.x = drop.x;
   p.z = drop.z;
   run(g, 0.1);
-  check('finishing a step does not start a round', g.stepIdx === 1 && g.wave === w, `step ${g.stepIdx}, wave ${w} -> ${g.wave}`);
+  check('finishing a step raises the threat a step and starts a calm', g.stepIdx === 1 && g.threat - t > 0.99 && g.calmT > 14, `step ${g.stepIdx}, threat ${t.toFixed(2)} -> ${g.threat.toFixed(2)}`);
+  check('the calm holds off new spawns', (() => { const n = g.zombies.length; run(g, 5); return g.zombies.length <= n; })());
   // timed sequence: one station done, the other left too long -> both reset
   g.ss.stations[0].prog = 1;
   run(g, DT);
@@ -357,18 +385,26 @@ for (let m = 3; m <= 5; m++) {
   for (let i = 0; i < 15; i++) g.damageZombie(g.spawnZombie('walker', zone.x + 1, zone.z, false), 1e9, p.id, 'bullet');
   check('souls count only near the collector', g.ss.got === 15, `got ${g.ss.got}`);
   run(g, DT);
-  // horde: zombies keep coming after the round's own quota is used up
+  // horde: the spawn cap fills all the way while it lasts
   check('horde step active', g.step.horde === true);
   for (const z of [...g.zombies]) g.removeZombie(z);
-  g.toSpawn = 0;
+  g.calmT = 0;
+  g.pack = 0;
+  run(g, DT);
+  const hordeCap = g.maxAlive;
+  check('a horde lifts the spawn cap above the ambient level', hordeCap > g.spawnCap(0.75) && hordeCap === g.spawnCap(1), `cap ${hordeCap} vs ambient ${g.spawnCap(0.75)}`);
   run(g, 5);
-  check('horde keeps spawning past the round quota', g.toSpawn === 0 && g.zombies.length > 0, `zombies ${g.zombies.length}`);
+  check('a horde keeps zombies coming', g.zombies.length > 0, `zombies ${g.zombies.length}`);
   g.ss.left = 0;
   run(g, DT);
-  check('round-gated boss waits for round 6', g.ss.waiting && g.ss.waitRound === 6 && !g.zombies.some((z) => z.type === 'abomination'));
-  while (g.wave < 6) g.startWave();
+  g.setThreat(Math.min(g.threat, 5.5));
+  g.creep = 0;
   run(g, DT);
-  check('round-gated boss arrives on round 6', g.zombies.some((z) => z.type === 'abomination'));
+  check('a threat-gated boss waits for threat 6', g.ss.waiting && !g.zombies.some((z) => z.type === 'abomination'), `threat ${g.threat.toFixed(2)}`);
+  g.setThreat(6);
+  g.calmT = 0;
+  run(g, DT);
+  check('a threat-gated boss arrives at threat 6', g.zombies.some((z) => z.type === 'abomination'));
 }
 
 // 15) containers can be searched from every open side (walls still block)
@@ -487,7 +523,7 @@ for (let m = 3; m <= 5; m++) {
   check('grenade bonuses raise the cap', p.grenades === 4 && g.maxGrenades(p) === 4, `${p.grenades}`);
   const burnAt = (wave) => {
     const d = makeGame({ seed: 5, chars: ['doc'], names: 'D', quiet: true });
-    d.wave = wave;
+    d.setThreat(wave);
     const q = d.players[0];
     d.useAbility(q);
     return d.hazards.find((h) => h.kind === 'heal');
@@ -528,17 +564,17 @@ for (let m = 3; m <= 5; m++) {
   check('a zombie in a wall corner gets out', east.hp < 300 || south.hp < 300 || Math.hypot(zed.x - x0, zed.z - z0) > 1.5, `walls ${Math.round(east.hp)}/${Math.round(south.hp)} moved ${Math.hypot(zed.x - x0, zed.z - z0).toFixed(2)}`);
 }
 
-// 18) zombie damage grows with the round (bosses keep theirs)
+// 18) zombie damage grows with the threat (bosses keep theirs)
 {
   const g = quiet(1);
-  g.wave = 1;
+  g.setThreat(1);
   const a = g.spawnZombie('walker', 10, 10, false);
-  g.wave = 11;
+  g.setThreat(11);
   const b = g.spawnZombie('walker', 10, 10, false);
-  g.wave = 60;
+  g.setThreat(60);
   const c = g.spawnZombie('walker', 10, 10, false);
   const boss = g.spawnZombie('harvester', 10, 10, false);
-  check('zombie damage scales with rounds', Math.abs(b.damage / a.damage - 1.4) < 1e-9 && c.damage === a.damage * 2 && boss.damage === boss.def.damage);
+  check('zombie damage scales with threat', Math.abs(b.damage / a.damage - 1.4) < 1e-9 && c.damage === a.damage * 2 && boss.damage === boss.def.damage);
 }
 
 // co-op XP: a teammate's kill gives full XP within 12m of it, fading to a quarter by 48m

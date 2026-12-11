@@ -42,8 +42,8 @@ export async function runPerf(app, opts = {}) {
       if (opts.vector) r.drawSolidCached = r.drawSolid; // compare against uncached prop drawing
       r.adaptQuality = () => {}; // measure at full quality
       r.zoom = sc.zoom;
-      g.wave = 10;
-      g.waveT = 1e9; // we spawn the horde ourselves
+      g.setThreat(10);
+      g.calmT = 1e9; // we spawn the horde ourselves
       const p = g.players[0];
       p.weapons[0] = g.makeWeapon('minigun', false, 3);
       const t0 = performance.now();

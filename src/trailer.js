@@ -12,7 +12,7 @@ import { wait } from './harness/util.mjs';
 
 const FADE = 250; // ms, matches the .tr-fade transition
 const STEP = 1 / 60;
-// wave: the endless round each scene plays (the game's own spawns); near: zombies 4-14
+// wave: the endless threat level each scene plays at (the game's own spawns); near: zombies 4-14
 // units before the scene starts, fast-forwarded behind the fade so it opens mid-fight.
 // showcase: each survivor fires their ability in turn; extract: the helicopter finale.
 // forge: a gun finishing in the Weapon Forge, collected mid-fight once it's ready.
@@ -490,10 +490,10 @@ export async function runTrailer(app) {
       }
       document.getElementById('hud').style.display = 'none';
       r.zoom = sc.zoom;
-      // the round starts on the next tick, with the game's own spawn points and pacing
-      g.wave = sc.wave - 1;
-      g.waveState = 'break';
-      g.waveT = 0;
+      // the scene's threat level is reached on the next tick (its endless boss with it), then the
+      // game's own spawn points and pacing take over
+      g.setThreat(sc.wave - 0.001);
+      g.calmT = 0;
       const me = g.players[0];
       sc.guns.forEach((gun, k) => (me.weapons[k] = g.makeWeapon(...gun)));
       me.cur = sc.guns.length - 1;
@@ -564,7 +564,7 @@ export async function runTrailer(app) {
         if (n % 30 === 0 && nearCount() >= sc.near && (!sc.boss || (boss() && Math.hypot(boss().x - me.x, boss().z - me.z) < 10))) break;
       }
       g.drainEvents(); // skip the sounds of the fast-forward
-      console.log('trailer: round', g.wave, 'alive', g.zombies.length, 'near', nearCount(), 'after', g.time.toFixed(1) + 's');
+      console.log('trailer: threat', g.threat.toFixed(1), 'alive', g.zombies.length, 'near', nearCount(), 'after', g.time.toFixed(1) + 's');
       if (sc.boss && boss()) boss().hp = boss().maxHp *= 50; // still standing when the scene cuts
       if (fs) {
         me.weapons[0] = g.makeWeapon(...sc.guns[0]);

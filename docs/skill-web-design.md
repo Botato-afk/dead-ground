@@ -152,7 +152,7 @@ Dead Drop and House Call (remote revive) are aimed at the revive problem seen in
 
 ### Brick
 - **Steel Walls loses its spikes.** It is now pure toughness: 600 HP and 5 segments long. Spikes come only from the spike lane, so the three signatures stay equally strong.
-- **Wall HP scales with the wave** (+10% per wave), the same as every other skill's output (`scale` in `Sim.useAbility`). Today walls are the only ability that doesn't scale. This also means fewer wall-HP minor nodes are needed: Mortar Mix drops from 4 copies to 2.
+- **Wall HP scales with the threat** (+10% per threat level), the same as every other skill's output (`scale` in `Sim.useAbility`). Today walls are the only ability that doesn't scale. This also means fewer wall-HP minor nodes are needed: Mortar Mix drops from 4 copies to 2.
 - **New notable, Warded Walls:** Phantoms can't phase through your walls, Leapers can't jump them, and spit splashes harmlessly against them. It is the third notable in the left (Fortitude-side) lane. Leapers, Phantoms and Spitters were the zombies that made walls useless.
 - **Last Line becomes a team capstone:** when an ally within 8m would go down, walls burst up around them and they're immune for 2s, once per wave per ally. It no longer overlaps Fortitude's Last Stand. It also targets a real problem: human playtests have struggled with reviving teammates.
 - **Bastion is replaced by Splinter Burst:** a broken wall explodes for 200 damage and slows zombies within 3m for 2s. Nothing in the web may make walls unbreakable; that would undo the "never walled in" dismantle rule.
@@ -180,11 +180,11 @@ Dead Drop and House Call (remote revive) are aimed at the revive problem seen in
 ### Sparks
 - **Turrets now outlast the recharge: each lasts 40s, the recharge is 22s, and up to 2 can be out.** Today a turret lasts 25s against a 30.5s recharge, so the level 4 "2 turrets at once" never happens, and Sentry Network's "+1 turret" would have done nothing. Per-shot damage drops from 36 to about 28 so total output stays near Volt's.
 - **Placing a turret over the limit replaces your oldest one.** The replaced turret counts as expired, so Salvage and Recall still trigger. Today it is destroyed with no refund.
-- **Turret HP grows +10% per wave**, like walls and every skill's damage. Today only turret damage scales.
+- **Turret HP grows +10% per threat level**, like walls and every skill's damage. Today only turret damage scales.
 - **Emplacement has a time limit:** one turret that lasts 3× as long (2 minutes) with double HP, instead of lasting until destroyed. Nothing in the web may be permanently unbreakable, the same rule as Brick's walls.
 
 ### Rook
-- **The recharge drops from 41.5s to 28s, with the barrage unchanged** (6 shells × 240). That is about two barrages per wave instead of one. It stays a single recharge, not charges, because the strike is a finisher for a gun-first soldier. Air Superiority keeps the second charge as the capstone.
+- **The recharge drops from 41.5s to 28s, with the barrage unchanged** (6 shells × 240). That was about two barrages per round instead of one, under the old round system. It stays a single recharge, not charges, because the strike is a finisher for a gun-first soldier. Air Superiority keeps the second charge as the capstone.
 - **Danger Close is now a self-centred blast.** There is no targeting: the barrage erupts in a ring around Rook at once, and the blasts knock zombies away. The old text ("immune to your own shells") was a drawback that never existed, because player explosions can't hurt players (`explode` only hurts players when the source is a zombie).
 - **Shell Shock and Concussion both stay in the left lane.** Two control nodes back to back let Rook spec into crowd control, which is a build worth having.
 - **Idea for later: a passives-first tree.** Rook could get a sector built mostly from minor upgrades and passives instead of his skill. He would be the pick for casual players who just want to run and gun. For now Rook keeps the standard sector, and we work from it.
@@ -197,7 +197,7 @@ Dead Drop and House Call (remote revive) are aimed at the revive problem seen in
 
 ## Whole-web rules
 - **Stacking.** Slows from different sources don't stack: only the strongest applies. Bonuses to damage taken (Kill Box, Ionize, Bait Bag, Overwatch, Target Painter and the like) add together. For example +20%, +25% and +20% make +65%, not ×1.8.
-- **Wave scaling.** Anything that hurts zombies or soaks their damage grows +10% per wave: skill damage, wall and turret HP, Doc's field burn, Cook Off, Splinter Burst, and so on. Healing, shields and ammo stay flat, because player health doesn't grow with waves. Today Doc's `healField` doesn't receive `scale` at all, so the field burn needs it added.
+- **Threat scaling** (`threatScale`, once wave scaling). Anything that hurts zombies or soaks their damage grows +10% per threat level: skill damage, wall and turret HP, Doc's field burn, Cook Off, Splinter Burst, and so on. Healing, shields and ammo stay flat, because player health doesn't grow with the threat. Today Doc's `healField` doesn't receive `scale` at all, so the field burn needs it added.
 - **Names are unique across the whole web,** and no sector reuses a prefix another sector already has. The whole-web pass renamed these nodes:
 
   | Old name | New name |

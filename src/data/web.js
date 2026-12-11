@@ -36,7 +36,7 @@ const WALL=["Mortar Mix","+10% wall HP"],STAKES=["Sharpened Stakes","+20% spike 
 // Content per sector, in SLOTS order: root, c2, sA, sB, sC, left lane (l2..Lcap), right lane (r2..Rcap), centre (X..Cc).
 const SECT=[
 {k:"br",name:"Brick",skill:"Barricade",lean:"Balanced",col:"#e8933a",nodes:[
-["Barricade","Build wooden walls zombies must smash through. 460 HP (+10% per wave, like every skill), 4 charges, 18.5s recharge, up to 4 walls standing. Built in: +25 max health. Look: hard hat and orange work shirt."],WALL,
+["Barricade","Build wooden walls zombies must smash through. 460 HP (+10% per threat level, like every skill), 4 charges, 18.5s recharge, up to 4 walls standing. Built in: +25 max health. Look: hard hat and orange work shirt."],WALL,
 ["Steel Walls","Walls become reinforced steel: 600 HP instead of 460, and 5 segments long instead of 3."],
 ["Gatehouse","Every wall has a gate in its middle. You and your allies walk through it freely; zombies can't."],
 ["Rubble Field","Broken walls leave rubble for 8s that slows zombies crossing it 50%. Building a wall on your rubble clears it and gives back half a charge."],
@@ -48,7 +48,7 @@ const SECT=[
 ["Warded Walls","Phantoms can't blink past your walls, and zombie spit and other projectiles that hit them do no damage."],
 ["Shelter","Allied Zones that touch your walls last 50% longer and grow 25%.","Zone"],
 ["Rally Point","You and allies within 3m of your walls regenerate 1 HP/s",C],"vigor",
-["Last Line","When you or an ally within 8m would go down, they stay up at 1 HP, walls burst up around them for 6s and they're immune for 2s. Once per wave for each player."],
+["Last Line","When you or an ally within 8m would go down, they stay up at 1 HP, walls burst up around them for 6s and they're immune for 2s. Once per objective for each player."],
 // right lane: spikes, toward Engineering
 "thorns",["Spiked Barricades","Zombies that hit your walls take 26 damage per hit."],
 STAKES,WALL,"power/o",["Spare Planks","+1 Barricade charge"],
@@ -57,7 +57,7 @@ STAKES,WALL,"power/o",["Spare Planks","+1 Barricade charge"],
 ["Barbed Wire","Zombies within 1.5m of your walls are slowed 30%."],
 ["Fortified Position","Deployables within 5m of your walls take 30% less damage, your walls included.","Deployable"],
 STAKES,"thorns",
-["Splinter Burst","When one of your walls breaks, it explodes: 200 damage (+10% per wave) and a 40% slow for 2s to zombies within 3m."],
+["Splinter Burst","When one of your walls breaks, it explodes: 200 damage (+10% per threat level) and a 40% slow for 2s to zombies within 3m."],
 // centre: crossroads wheel, sidegrades, Tremor
 "focus",["Busy Hands","Building a wall reloads 25% of your magazine",C],["Footing","5% less damage taken while touching a wall",C],["Spare Nails","8% faster Barricade recharge"],
 ["Foreman","When one of your walls breaks, you get half a charge back."],
@@ -67,7 +67,7 @@ STAKES,"thorns",
 ["Groundwork","Walls placed in the last 5s take 25% less damage",C],
 ["Fortress","+2 walls standing. Walls that haven't been hit for 4s regenerate 2% of their HP per second."]]},
 {k:"sp",name:"Sparks",skill:"Sentry Turret",lean:"Mostly solo",col:"#4f9be8",nodes:[
-["Sentry Turret","Deploy an automated turret that shoots nearby zombies. 28 damage, 3.2 shots/s, lasts 40s, 400 HP (+10% per wave), up to 2 out at once, 22s recharge. Placing a third replaces your oldest, which counts as expired. Built in: reload 15% faster. Look: goggles and blue overalls."],CAL,
+["Sentry Turret","Deploy an automated turret that shoots nearby zombies. 28 damage, 3.2 shots/s, lasts 40s, 400 HP (+10% per threat level), up to 2 out at once, 22s recharge. Placing a third replaces your oldest, which counts as expired. Built in: reload 15% faster. Look: goggles and blue overalls."],CAL,
 ["Explosive Rounds","Turret shots explode, splashing zombies within 1.3m for 40% of the shot's damage."],
 ["Flame Sentry","The turret becomes a 6m flamethrower: each burst hits every zombie in a 40° cone for half damage and sets it burning (half damage a second for 3s), and it leaves burning ground (a Zone) once a second."],
 ["Rail Sentry","The turret fires one piercing rail shot every 1.2s for 4× damage, hitting every zombie in a line (20% less for each one it passes through)."],
@@ -220,9 +220,9 @@ POT,DUR,WIDE,"focus",
 ["Field Aura","The field stays on you as a moving aura for its whole duration. Look: glowing canister backpack."],
 POT,["Steady Hands","Revives are 15% faster",C],
 ["Second Wind","Allies you revive come back at full health with +30% move speed for 3s."],"vigor",
-["Miracle","Once per wave, an ally who would go down inside your field is revived on the spot instead."]]}];
+["Miracle","Once per objective, an ally who would go down inside your field is revived on the spot instead."]]}];
 const BORD=[
-{name:"Engineering",nodes:[["Reinforced Frames","+15% HP for your Deployables"],["Quick Assembly","6% faster recharge for Deployable skills"],["Shock Plating","Zombies that hit your Deployables take 15 damage (+10% per wave) and are slowed 30% for 1s."],["Reinforced Frames","+15% HP for your Deployables"],["Scrap Recovery","When one of your Deployables is broken, gain a grenade and 20% of a charge back."]]},
+{name:"Engineering",nodes:[["Reinforced Frames","+15% HP for your Deployables"],["Quick Assembly","6% faster recharge for Deployable skills"],["Shock Plating","Zombies that hit your Deployables take 15 damage (+10% per threat level) and are slowed 30% for 1s."],["Reinforced Frames","+15% HP for your Deployables"],["Scrap Recovery","When one of your Deployables is broken, gain a grenade and 20% of a charge back."]]},
 {name:"Electrical",nodes:[["Amplifier","+8% ability damage"],["Insulation","+20 shield that recharges after 5s without damage"],["Tesla Coil","Your ability's hits (turret shots, chain lightning) arc to one more zombie within 5m for 50% damage."],["Charged Rounds","+8% chance to deal double damage to stunned or slowed zombies",C],["Surge","Every fourth use of your ability deals double damage."]]},
 {name:"Ordnance",nodes:[["Wide Blasts","+10% area for your Strikes and Zones"],"nade",["Aftershock","1s after your ability lands, a smaller pulse hits the same spot for 30% damage: where Chain Lightning first hit (2.5m), or each Strike shell (70% of its size)."],["Concussive","Your explosions stun for 0.4s",C],["Cluster Grenades","Grenades throw out 3 bomblets that burst 2m away 0.4s later, each for 30% of the grenade's damage within 2m."]]},
 {name:"Munitions",nodes:[["Hollow Points","+6% weapon damage"],"band",["Hot Brass","Reloading an empty magazine gives +20% fire rate for 4s after the reload."],["Grenade Belt","+1 max grenade"],["Ammo Discipline","Every fourth shot costs no ammo."]]},

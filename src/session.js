@@ -2,7 +2,7 @@
 //   solo   - local sim, no network
 //   host   - local sim, broadcasts snapshots to clients, applies their inputs
 //   client - renders host snapshots, predicts its own movement locally
-import { Game, createWorld, getMap, stepMovement, playerSpeed, WIDS, mergeActs, swapTarget } from './game/sim.js';
+import { Game, createWorld, getMap, stepMovement, playerSpeed, WIDS, mergeActs, swapTarget, CRAWL } from './game/sim.js';
 import { WEAPONS } from './data/weapons.js';
 import { Renderer } from './render/renderer.js';
 import { Hud } from './hud.js';
@@ -40,7 +40,7 @@ export class Session {
     this.groanT = 2;
     this.localFireCd = 0; // client: predicted gunfire, so our own shots sound instantly
     this.localFireT = -1;
-    this.stats = { maxWave: 0 };
+    this.stats = { maxThreat: 0 };
     // skill-web quick pick: the node ids on offer (empty = hidden), and the point count it was
     // dismissed at with Esc (it comes back when another point arrives)
     this.offer = [];
@@ -326,6 +326,11 @@ export class Session {
           const w = me.w[me.cw] || me.w[0];
           this.predictFire(inp, me, w, dt, now);
           stepMovement(this.world, this.sgrid, this.pred, inp, dt, playerSpeed(this.pred, w ? w[0] : 'pistol'));
+        } else if (me.s === 1 && !me.sr) {
+          // downed: crawl (the host moves us at the same pace)
+          const w = me.w[me.cw] || me.w[0];
+          stepMovement(this.world, this.sgrid, this.pred, inp, dt, playerSpeed(this.pred, w ? w[0] : 'pistol') * CRAWL);
+          this.pred.moving = false;
         } else {
           this.pred.x = me.x;
           this.pred.z = me.z;
@@ -364,8 +369,8 @@ export class Session {
     this.hud.update(snap, me ? (view.localPos ? { ...me, x: view.localPos.x, z: view.localPos.z } : me) : null, dt, this.input.mouse);
     this.playSounds(events, snap, dt);
     // any boss (or mini-boss) on the map brings in the battle music
-    this.app.audio.setIntensity(snap.BS.length ? 2 : snap.ws === 1 && snap.Z.length > 4 ? 1 : 0);
-    this.stats.maxWave = Math.max(this.stats.maxWave, snap.wave);
+    this.app.audio.setIntensity(snap.BS.length ? 2 : snap.Z.length > 4 ? 1 : 0);
+    this.stats.maxThreat = Math.max(this.stats.maxThreat, snap.th);
     if (snap.res && !this.ended) {
       this.ended = true;
       setTimeout(() => this.app.onGameEnd(this, snap), 3000);
@@ -439,10 +444,10 @@ export class Session {
         case 'nuke':
           a.play('boom');
           break;
-        case 'wave':
+        case 'roam':
           a.play('wave');
           break;
-        case 'waveEnd':
+        case 'threat':
           a.play('waveEnd');
           break;
         case 'levelup':

@@ -60,7 +60,7 @@ function run(name, opts, seconds, god, expectWin) {
       },
     });
     const ok = expectWin ? game.result === 'win' : true;
-    result(ok, `${name.padEnd(34)} result=${String(game.result).padEnd(5)} wave=${String(game.wave).padStart(2)} step=${game.stepIdx} kills=${String(game.totalKills).padStart(4)} maxZ=${maxZ} snap=${(maxBytes / 1024).toFixed(1)}KB simT=${game.time.toFixed(0)}s real=${Date.now() - t0}ms`);
+    result(ok, `${name.padEnd(34)} result=${String(game.result).padEnd(5)} threat=${game.threat.toFixed(1).padStart(4)} step=${game.stepIdx} kills=${String(game.totalKills).padStart(4)} maxZ=${maxZ} snap=${(maxBytes / 1024).toFixed(1)}KB simT=${game.time.toFixed(0)}s real=${Date.now() - t0}ms`);
   } catch (err) {
     result(false, `${name} threw: ${err.stack}`);
   }

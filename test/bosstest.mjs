@@ -12,8 +12,7 @@ const BOSSES = [
 
 for (const [mapId, type, signature] of BOSSES) {
   const game = makeGame({ mapId, seed: 99, chars: ['brick', 'doc'], names: 'AB' });
-  game.waveState = 'break';
-  game.waveT = 1e9; // no regular waves; we control the spawns
+  game.calmT = 1e9; // no regular spawns; we control them
   const sp = game.world.spots.playerSpawn[0];
   const boss = game.spawnZombie(type, sp.x + 9, sp.z, false);
   const used = {};

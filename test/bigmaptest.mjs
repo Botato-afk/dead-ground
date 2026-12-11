@@ -99,8 +99,9 @@ check('a map built from areas gets a region per area', farm.regions.length === f
 // ------------------------------------------------------------ zombies beyond the field, spawns
 {
   const g = game(BIG, 1);
-  g.wave = 5;
-  g.waveT = 1e9;
+  g.setThreat(5);
+  g.creep = 0;
+  g.calmT = 1e9;
   const p = g.players[0];
   // the open strip between the farm and the snow quarters: 100 m of clear ground north to south
   const strip = world.regions[0].x1 - 7;
@@ -137,10 +138,11 @@ check('a map built from areas gets a region per area', farm.regions.length === f
   const [q0, , , q3] = world.regions;
   const a = openNear(g.world, q0.x0 + 50, q0.z0 + 50), b = openNear(g.world, q3.x0 + 60, q3.z0 + 60);
   g.players.forEach((p, i) => Object.assign(p, openNear(g.world, (i < 2 ? a : b).x + i, (i < 2 ? a : b).z)));
-  g.wave = 14;
-  g.waveState = 'break';
-  g.waveT = 0;
-  run(g, 60 * 25); // let the round fill up
+  // threat 14 with the spawn cap full (a roaming pack that never ends)
+  g.setThreat(14);
+  g.calmT = 0;
+  g.pack = 1e9;
+  run(g, 60 * 25); // let it fill up
   const ticks = [], sizes = [], fulls = [];
   let okCull = true, okExpand = true, okNear = true;
   run(g, 60 * 40, bot, (i) => {
@@ -160,7 +162,7 @@ check('a map built from areas gets a region per area', farm.regions.length === f
   });
   check('guests are sent only what is near some player', okCull && okNear);
   check('containers come back exactly (full flags and search progress)', okExpand, `${g.containers.length} containers`);
-  check('4-player tick stays cheap on the big map (round 14, two groups)', pct(ticks, 0.99) < 6, `avg ${avg(ticks).toFixed(2)} ms, p99 ${pct(ticks, 0.99).toFixed(2)} ms, ${g.zombies.length} zombies`);
+  check('4-player tick stays cheap on the big map (threat 14, two groups)', pct(ticks, 0.99) < 6, `avg ${avg(ticks).toFixed(2)} ms, p99 ${pct(ticks, 0.99).toFixed(2)} ms, ${g.zombies.length} zombies`);
   check('culled snapshots stay in the 24 KB budget', pct(sizes, 0.99) < 24 * 1024, `p99 ${(pct(sizes, 0.99) / 1024).toFixed(1)} KB (unculled ${(pct(fulls, 0.99) / 1024).toFixed(1)} KB)`);
   const s = cullSnapshot(g.snapshot());
   const p0 = g.players[0];

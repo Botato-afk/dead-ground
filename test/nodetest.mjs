@@ -261,8 +261,8 @@ const cellOf = (s, i) => s.cells[i];
   const gone = !g.structs.includes(wall);
   a.invuln = 0;
   g.hurtPlayer(a, 9999);
-  check('Last Line: an ally who would go down is walled in and immune, once per wave', saved && gone && a.state === 'down', `saved ${saved}, walls fall ${gone}, then ${a.state}`);
-  g.wave++;
+  check('Last Line: an ally who would go down is walled in and immune, once per objective', saved && gone && a.state === 'down', `saved ${saved}, walls fall ${gone}, then ${a.state}`);
+  g.setThreat(g.threat + 1); // a new encounter (endless, with no objectives, counts threat levels)
   b.invuln = 0;
   g.hurtPlayer(b, 9999);
   check('Last Line: covers you too', b.state === 'alive' && b.hp === 1);
@@ -1825,7 +1825,7 @@ const holdE = (g, p, s) => tick(g, { seconds: s, input: (q) => (q === p ? idle(q
   const first = ally.state;
   ally.invuln = 0;
   g.hurtPlayer(ally, 1e4);
-  check('Miracle: once per wave, an ally going down in your field is revived on the spot', first === 'alive' && ally.state === 'down', `${first}, then ${ally.state}`);
+  check('Miracle: once per objective, an ally going down in your field is revived on the spot', first === 'alive' && ally.state === 'down', `${first}, then ${ally.state}`);
 }
 
 // ---------------------------------------------------------------- Engineering border

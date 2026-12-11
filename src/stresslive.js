@@ -115,10 +115,9 @@ async function host(app, report, check, meter) {
   check('game started', !!app.session);
   app.closeIntro();
   const s = app.session, g = s.game;
-  // round 10 is a boss round: the full team fights Patient Zero and the horde
-  g.wave = 9;
-  g.waveState = 'break';
-  g.waveT = 0;
+  // threat 10 is a boss level in endless: the full team fights Patient Zero and the horde
+  g.setThreat(9.999);
+  g.calmT = 0;
   // everyone arrives with a few levels' worth of points: guests spend theirs over the network
   for (const q of g.players) q.webPts += 4;
   s.input.sample = () => {
@@ -175,7 +174,7 @@ async function host(app, report, check, meter) {
   check('the game carries on with 3', !g.result && g.players.length === 3);
   meter.on = false;
   clearInterval(guard);
-  report.sim = { avgTickMs: +avg(ticks).toFixed(2), p99TickMs: +pct(ticks, 0.99).toFixed(2), zombies: g.zombies.length, wave: g.wave };
+  report.sim = { avgTickMs: +avg(ticks).toFixed(2), p99TickMs: +pct(ticks, 0.99).toFixed(2), zombies: g.zombies.length, threat: +g.threat.toFixed(2) };
   report.snapshots = { sent: sizes.length, avgKB: +(avg(sizes) / 1024).toFixed(1), p99KB: +(pct(sizes, 0.99) / 1024).toFixed(1) };
   // End Game for Everyone: back to the lobby, everyone has to ready up again
   state('before End Game');

@@ -24,7 +24,7 @@ export class Hud {
     this.root = root;
     root.innerHTML = `
       <div class="obj card"><div class="obj-title"></div><div class="obj-text"></div><div class="obj-prog"></div></div>
-      <div class="round"><div class="round-label">ROUND</div><div class="round-num"></div><div class="round-sub"></div></div>
+      <div class="round"><div class="round-label">THREAT</div><div class="round-num"></div><div class="round-sub"></div></div>
       <div class="minimap-wrap"><canvas class="minimap" width="200" height="200"></canvas></div>
       <div class="bosses"></div>
       <div class="powerups"></div>
@@ -255,12 +255,12 @@ export class Hud {
         case 'note':
           if (e.p === -1 || e.p === localId) this.note(e.s);
           break;
-        case 'wave':
-          this.message('Round ' + e.w, '', 3);
+        case 'threat':
+          this.note('Threat ' + e.t);
           restartAnim(this.el.roundNum, 'pulse');
           break;
-        case 'waveEnd':
-          this.note('Round ' + e.w + ' survived');
+        case 'roam':
+          this.message('A horde is on the move', '', 2.5);
           break;
         case 'stepdone':
           this.note('Objective complete! +250');
@@ -298,8 +298,8 @@ export class Hud {
     this.set('objTitle', el.objTitle, o.n ? `${this.map.name} · Quest ${o.i + 1}/${o.n}` : `${this.map.name} · Endless`);
     this.set('objText', el.objText, o.text);
     this.set('objProg', el.objProg, o.prog);
-    this.set('round', el.roundNum, String(snap.wave || '—'));
-    this.set('roundSub', el.roundSub, snap.ws === 0 ? (snap.wave === 0 ? 'Starts in ' + snap.wt + 's' : 'Next in ' + snap.wt + 's') : snap.left + ' left');
+    this.set('round', el.roundNum, String(Math.floor(snap.th || 1)));
+    this.set('roundSub', el.roundSub, '');
 
     const bossHtml = snap.BS.map((b) => `<div class="boss ${b[3] ? 'major' : ''}"><div class="boss-name">${b[1]}</div><div class="boss-bar"><div style="width:${Math.max(0, b[2] * 100)}%"></div></div></div>`).join('');
     this.set('boss', el.bosses, bossHtml, 'innerHTML');
@@ -401,8 +401,8 @@ export class Hud {
     el.vignette.style.opacity = Math.max(this.hurtT * 0.8, hpf < 0.4 ? (0.4 - hpf) * 1.6 : 0);
     el.down.classList.toggle('show', me.s !== 0);
     if (me.s === 1 && snap.P.length === 1) this.set('down', el.downSub, `Second Wind — getting back up in ${Math.ceil(me.bl)}s`);
-    else if (me.s === 1) this.set('down', el.downSub, `Bleeding out: ${Math.ceil(me.bl)}s — a teammate can revive you${me.rv > 0 ? ' (' + Math.round(me.rv * 100) + '%)' : ''}`);
-    else if (me.s === 2) this.set('down', el.downSub, 'You will respawn at the start of the next round');
+    else if (me.s === 1) this.set('down', el.downSub, `Crawl to safety — a teammate can revive you${me.rv > 0 ? ' (' + Math.round(me.rv * 100) + '%)' : ''}. Hold E to give up${me.gu > 0 ? ' (' + Math.round(me.gu * 100) + '%)' : ''}`);
+    else if (me.s === 2) this.set('down', el.downSub, `Back when this objective is done, or in ${me.rs ?? 0}s`);
     el.down.querySelector('.down-title').textContent = me.s === 2 ? 'YOU DIED' : 'YOU ARE DOWN';
     el.score.classList.toggle('show', this.showScore);
     if (this.showScore) {
