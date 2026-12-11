@@ -75,8 +75,12 @@ export function bigWorldMap() {
     parts.push({ m, ox, oz, x1: i ? W : colW[0], z1: j ? H : rowH[0] });
   }));
   const farm = getMap(1), lab = getMap(5);
+  // maps built from areas (the farm, since the module system) join as areas shifted into their
+  // quarter; hand-built maps run their build through a shifted context
+  const { areas: _a, neighbours: _n, border: _b, build: _f, ...farmDef } = farm;
+  const byAreas = parts.filter((p) => p.m.areas), byHand = parts.filter((p) => !p.m.areas);
   return {
-    ...farm,
+    ...farmDef,
     id: BIG_ID,
     key: 'bigtest',
     name: 'Big Test World',
@@ -86,10 +90,14 @@ export function bigWorldMap() {
     zombies: lab.zombies,
     miniboss: lab.miniboss,
     boss: lab.boss,
+    areas: byAreas.flatMap((p) => p.m.areas.map((a) => ({ ...a, at: [a.at[0] + p.ox, a.at[1] + p.oz] }))),
+    neighbours: byAreas.flatMap((p) => p.m.neighbours || []),
+    // one region per quarter, in GRID order (the tests and smoke read them by position)
     regions: parts.map((p) => ({ x0: p.ox, z0: p.oz, x1: p.x1, z1: p.z1, theme: p.m.theme })),
     build(c) {
-      const once = new Set();
-      for (const p of parts) p.m.build(shifted(c, p.ox, p.oz, p.m.size[0], p.m.size[1], p.m.theme, once));
+      // the areas already placed their upgrade machine (and any forge); keep those
+      const once = new Set(byAreas.length ? ['boonshop'] : []);
+      for (const p of byHand) p.m.build(shifted(c, p.ox, p.oz, p.m.size[0], p.m.size[1], p.m.theme, once));
     },
   };
 }

@@ -161,7 +161,8 @@ export function buildAreas(base, world, mapDef) {
     byKey[a].neighbours.push(b);
     byKey[b].neighbours.push(a);
   }
-  world.regions = world.areas.map(({ x0, z0, x1, z1, theme }) => ({ x0, z0, x1, z1, theme }));
+  // one region per area, unless the map lists its own (the big test world keeps one per quarter)
+  world.regions = mapDef.regions || world.areas.map(({ x0, z0, x1, z1, theme }) => ({ x0, z0, x1, z1, theme }));
 
   for (const { def, key, x0, z0, rng, c } of placed) {
     for (const { pts, w } of def.paths || []) c.path(pts, w);

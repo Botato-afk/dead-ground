@@ -55,7 +55,10 @@ const run = (g, n, input = bot, each) => {
 const map = getMap(BIG);
 const world = createWorld(map);
 check('the big test world builds', world.W >= 216 && world.H >= 216 && world.regions.length === 4, `${world.W} x ${world.H} m, ${world.solids.length} solids, ${world.spots.loot.length} containers`);
-check('createWorld passes regions through (empty when a map has none)', createWorld(getMap(1)).regions.length === 0);
+check('createWorld passes regions through (empty when a map has none)', createWorld(getMap(2)).regions.length === 0);
+// a map built from areas (the farm, since the module system) gets one region per area
+const farm = createWorld(getMap(1));
+check('a map built from areas gets a region per area', farm.regions.length === farm.areas.length && farm.areas.length >= 2, `${farm.regions.length} regions, ${farm.areas.length} areas`);
 
 // ------------------------------------------------------------ path field
 {

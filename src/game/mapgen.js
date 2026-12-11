@@ -23,10 +23,9 @@ export function createWorld(mapDef, { raw = false } = {}) {
     slots: [],
     // areas [{ key, name, tier, x0, z0, x1, z1, theme, zombies, roles, neighbours }], placed modules
     // [{ key, id, area, x0, z0, x1, z1, theme, doors }] and ground themes [{ x0, z0, x1, z1, theme }],
-    // x1 / z1 exclusive. A map built by hand has no areas and one region: the whole map.
+    // x1 / z1 exclusive. A map built by hand has no areas and no regions (the renderer then uses its theme).
     areas: [],
     modules: [],
-    regions: [{ x0: 0, z0: 0, x1: W, z1: H, theme: mapDef.theme }],
     theme: mapDef.theme,
     regions: mapDef.regions || [], // per-area looks: [{ x0, z0, x1, z1, theme }], see regions.js
   };
@@ -43,8 +42,9 @@ export function createWorld(mapDef, { raw = false } = {}) {
     world.grid[z * W + W - 1] = 1;
   }
 
+  // a map is built from its areas, by hand, or both (the big test world mixes the two)
   if (mapDef.areas) buildAreas(ctx, world, mapDef);
-  else mapDef.build(ctx);
+  if (mapDef.build) mapDef.build(ctx);
   if (!raw) finalizeSpots(world, rng);
   return world;
 }
