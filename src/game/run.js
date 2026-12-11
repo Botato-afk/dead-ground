@@ -1,0 +1,351 @@
+// Run mode: one map of areas, played objective by objective (docs/progression-design.md).
+//
+// A run starts in a random tier 1 area with a vote. Each vote offers three objectives:
+//   left    in the area the team is in
+//   middle  in a neighbouring area
+//   right   in one of the most dangerous areas (richer rewards)
+// From the 5th objective on, the finale (the run's final boss, in its home area) is a fourth
+// option, and the 9th objective is the finale whatever anyone wants. Killing the final boss opens
+// evac: every vote after that offers evac beside more objectives (overtime), each of which raises a
+// Salvage multiplier. Reaching evac wins.
+//
+// Objectives are area templates (src/data/areas.js) turned into story steps here, with their places
+// drawn from the area's tagged slots, so the same objective goes somewhere different each run. The
+// sim runs the steps exactly as it runs story steps.
+import { ZOMBIES, PERKS } from '../data/zombies.js';
+import { MODULES } from '../data/modules/index.js';
+import { rollRarity } from '../data/weapons.js';
+import { findSlots } from './modules.js';
+
+export const RUN = {
+  vote: 10, // seconds to vote; if nobody votes, the left offer
+  finaleFrom: 5, // the finale is offered from the 5th objective on...
+  finaleForced: 9, // ...and is the only choice for the 9th
+  huntChance: 0.15, // a vote offers a hunt of a boss in its home area this often
+  danger: 3, // areas this dangerous are "the most dangerous areas" (right offers)
+  mult: [1, 1.25, 1.5, 2, 2.5, 3], // Salvage multiplier by overtime links done (provisional)
+  points: (tier) => 250 + 100 * (tier - 1),
+  xp: (tier) => 40 + 30 * tier,
+};
+
+// featured rewards: two per offer, on top of points and XP. Bargains come with the economy rethink.
+export const REWARDS = {
+  point: 'Skill point',
+  weapons: 'Weapon cache',
+  perk: 'Free perk',
+  supplies: 'Supplies',
+};
+
+const areaOf = (g, key) => g.world.areas.find((a) => a.key === key);
+
+// the area holding a point (null outside every area)
+export function areaAt(world, x, z) {
+  return world.areas.find((a) => x >= a.x0 && x < a.x1 && z >= a.z0 && z < a.z1) || null;
+}
+
+// where the team is: the area under the living players' middle, else the last objective's
+function currentArea(g) {
+  const alive = g.players.filter((p) => p.state === 'alive');
+  if (alive.length) {
+    const x = alive.reduce((s, p) => s + p.x, 0) / alive.length, z = alive.reduce((s, p) => s + p.z, 0) / alive.length;
+    const a = areaAt(g.world, x, z);
+    if (a) return a;
+  }
+  return areaOf(g, g.run.area) || g.world.areas[0];
+}
+
+// ------------------------------------------------------------------ objectives
+// how the objective names a slot: its module's name, or its area's
+function placeName(g, s) {
+  const m = s.module && g.world.modules.find((q) => q.id === s.module && q.area === s.area);
+  const name = m && MODULES[m.key] && MODULES[m.key].name;
+  return name || (areaOf(g, s.area) || {}).name || 'the area';
+}
+
+// A story step for template t in area a, its places drawn from the area's slots; null if the area
+// can't host it (too few slots with the tags it needs).
+export function makeObjective(g, a, t) {
+  const rng = g.rng;
+  const slots = (tag) => findSlots(g.world, { tag, area: a.key });
+  const pick = (tag, not = []) => {
+    // a place of its own: not one already used, and not on top of one
+    const c = slots(tag).filter((s) => not.every((n) => Math.hypot(n.x - s.x, n.z - s.z) > 6));
+    return c.length ? c[rng.int(0, c.length - 1)] : null;
+  };
+  const step = { ...t, area: a.key };
+  if (t.type === 'collect') {
+    const c = rng.shuffle([...slots(t.spots)]).slice(0, t.count);
+    if (c.length < t.count) return null;
+    step.spots = c;
+  } else if (t.type === 'activate') {
+    const chosen = [];
+    for (const tag of t.spots) {
+      const s = pick(tag, chosen);
+      if (!s) return null;
+      chosen.push(s);
+    }
+    step.spots = chosen;
+  } else if (t.type === 'deliver' || t.type === 'escort') {
+    step.from = pick(t.from);
+    step.to = step.from && pick(t.to, [step.from]);
+    if (!step.to) return null;
+  } else if (t.spot) {
+    step.spot = pick(t.spot);
+    if (!step.spot) return null;
+  } else if (t.type === 'hunt') {
+    // where to send a team that isn't in the area yet
+    const here = g.world.slots.filter((s) => s.area === a.key);
+    if (!here.length) return null;
+    step.goto = here[rng.int(0, here.length - 1)];
+  }
+  const place = step.spot || (Array.isArray(step.spots) && step.spots[0]) || step.from;
+  const fill = (s) =>
+    s
+      .replaceAll('{place}', place ? placeName(g, place) : a.name)
+      .replaceAll('{from}', step.from ? placeName(g, step.from) : '')
+      .replaceAll('{to}', step.to ? placeName(g, step.to) : '')
+      .replaceAll('{area}', a.name)
+      .replaceAll('{boss}', t.zombie ? ZOMBIES[t.zombie].name : '');
+  step.card = fill(t.card || t.text);
+  step.text = fill(t.text);
+  return step;
+}
+
+// a boss fight in area a: at its boss slot, else somewhere it can be defended or reached
+function bossTemplate(g, a, zombie, finale) {
+  const spot = [a.boss && a.boss.zombie === zombie && a.boss.spot, 'boss', 'defend', 'pickup'].find((t) => t && findSlots(g.world, { tag: t, area: a.key }).length);
+  if (!spot) return null;
+  return finale
+    ? { id: 'finale', type: 'boss', zombie, spot, afterCalm: true, card: 'Finale: kill {boss}', text: '{boss} is waiting at {place}. Kill it, and the way out opens.' }
+    : { id: 'hunt-' + zombie, type: 'boss', zombie, spot, afterCalm: true, card: 'Hunt {boss}', text: '{boss} is loose in the {area}. Hunt it down at {place}.' };
+}
+
+// two different featured rewards; rich offers (right, hunts) always include a skill point
+function drawRewards(g, rich) {
+  const pool = g.rng.shuffle(Object.keys(REWARDS).filter((k) => !rich || k !== 'point'));
+  return rich ? ['point', pool[0]] : pool.slice(0, 2);
+}
+
+// bosses other than the final one: the areas' own, else the map's miniboss, else a brute
+function otherBosses(g) {
+  const own = g.world.areas.map((a) => a.boss && a.boss.zombie).filter((z) => z && z !== g.run.final.zombie);
+  return own.length ? [...new Set(own)] : [g.map.miniboss || 'brute'];
+}
+
+// an offer in area a, unlike the ones already in this vote and the objective just done there
+function offerIn(g, a, taken, rich) {
+  const run = g.run, rng = g.rng;
+  // overtime: every third link is a hunt of one of the other bosses
+  if (run.phase === 'overtime' && run.links % 3 === 2) {
+    const t = bossTemplate(g, a, rng.pick(otherBosses(g)), false);
+    const step = t && makeObjective(g, a, t);
+    if (step) return { area: a.key, step, rewards: drawRewards(g, true) };
+  }
+  // now and then, a boss other than the final one in its home area
+  if (a.boss && a.boss.zombie !== run.final.zombie && rng() < RUN.huntChance) {
+    const t = bossTemplate(g, a, a.boss.zombie, false);
+    const step = t && makeObjective(g, a, t);
+    if (step) return { area: a.key, step, rewards: drawRewards(g, true) };
+  }
+  const fresh = (t) => !taken.some((o) => o.area === a.key && o.step.id === t.id) && run.last !== a.key + ':' + t.id;
+  for (const t of rng.shuffle(a.objectives.filter(fresh))) {
+    const step = makeObjective(g, a, t);
+    if (step) return { area: a.key, step, rewards: drawRewards(g, rich) };
+  }
+  return null;
+}
+
+function finaleOffer(g) {
+  const { final } = g.run;
+  const a = areaOf(g, final.area);
+  return { slot: 'finale', area: a.key, step: makeObjective(g, a, bossTemplate(g, a, final.zombie, true)), rewards: [] };
+}
+
+function evacOffer(g) {
+  const { final } = g.run;
+  const all = findSlots(g.world, 'extract');
+  const home = all.filter((s) => s.area === final.area);
+  const s = (home.length ? home : all)[0];
+  const step = { id: 'evac', type: 'extract', spot: s, radius: 4, area: s.area };
+  step.card = 'Evacuate at ' + placeName(g, s);
+  step.text = 'The way out is open. Get everyone to ' + placeName(g, s) + '!';
+  return { slot: 'evac', area: s.area, step, rewards: [] };
+}
+
+// what this vote offers
+export function makeOffers(g) {
+  const run = g.run, rng = g.rng, areas = g.world.areas;
+  if (run.phase === 'main' && run.n + 1 >= RUN.finaleForced) return [finaleOffer(g)];
+  const offers = [];
+  const add = (slot, a, rich) => {
+    const o = a && offerIn(g, a, offers, rich);
+    if (o) offers.push({ slot, ...o });
+  };
+  const cur = currentArea(g);
+  const others = areas.filter((a) => a !== cur);
+  add('left', cur);
+  const near = cur.neighbours.map((k) => areaOf(g, k)).filter(Boolean);
+  add('middle', near.length ? rng.pick(near) : others.length ? rng.pick(others) : cur);
+  // the most dangerous areas; a map without any (the farm) uses its most dangerous others
+  const danger = others.filter((a) => a.tier >= RUN.danger);
+  const top = Math.max(0, ...others.map((a) => a.tier));
+  const far = danger.length ? danger : others.filter((a) => a.tier === top);
+  add('right', far.length ? rng.pick(far) : cur, true);
+  if (run.phase === 'main' && run.n + 1 >= RUN.finaleFrom) offers.push(finaleOffer(g));
+  if (run.phase === 'overtime') offers.push(evacOffer(g));
+  return offers;
+}
+
+// ------------------------------------------------------------------ run flow
+// set up a run: the start area, the final boss, and the first vote
+export function startRun(g) {
+  const { world, rng } = g;
+  const low = Math.min(...world.areas.map((a) => a.tier));
+  const starts = world.areas.filter((a) => a.tier === low && findSlots(world, { tag: 'spawn', area: a.key }).length);
+  const start = starts.length ? rng.pick(starts) : world.areas[0];
+  const spawns = findSlots(world, { tag: 'spawn', area: start.key });
+  if (spawns.length) g.players.forEach((p, i) => Object.assign(p, { x: spawns[i % spawns.length].x, z: spawns[i % spawns.length].z }));
+  // the final boss: one of the areas' own, fought in its home area
+  const homes = world.areas.filter((a) => a.boss && bossTemplate(g, a, a.boss.zombie, true));
+  const home = homes.length ? rng.pick(homes) : start;
+  const final = { zombie: home.boss ? home.boss.zombie : g.map.boss, area: home.key };
+  g.run = { area: start.key, n: 0, links: 0, phase: 'main', final, vote: null, offer: null, last: '' };
+  openVote(g);
+}
+
+function openVote(g) {
+  const offers = makeOffers(g);
+  if (offers.length === 1) {
+    // nothing to choose: the forced finale
+    g.emit({ k: 'msg', s: 'No more running', sub: offers[0].step.text });
+    return beginOffer(g, offers[0]);
+  }
+  g.run.vote = { offers, votes: {}, t: RUN.vote };
+  g.emit({ k: 'vote' });
+}
+
+// player p wants offer i (0-based); a later vote replaces an earlier one
+export function castVote(g, p, i) {
+  const v = g.run && g.run.vote;
+  if (!v || !(i >= 0 && i < v.offers.length)) return false;
+  v.votes[p.id] = i;
+  return true;
+}
+
+export function updateRun(g, dt) {
+  const v = g.run.vote;
+  if (!v) return;
+  v.t -= dt;
+  const all = g.players.length > 0 && g.players.every((p) => p.id in v.votes);
+  if (all || v.t <= 0) beginOffer(g, v.offers[winner(g, v)]);
+}
+
+// the most votes wins; a tie is drawn among the tied; nobody voting means the left offer
+function winner(g, v) {
+  const n = v.offers.map(() => 0);
+  for (const i of Object.values(v.votes)) n[i]++;
+  const best = Math.max(...n);
+  if (!best) return 0;
+  const tied = n.map((c, i) => (c === best ? i : -1)).filter((i) => i >= 0);
+  return tied.length > 1 ? g.rng.pick(tied) : tied[0];
+}
+
+function beginOffer(g, offer) {
+  const run = g.run;
+  run.vote = null;
+  run.offer = offer;
+  run.area = offer.area;
+  if (offer.slot === 'finale') run.phase = 'finale';
+  if (offer.slot === 'evac') run.phase = 'evac';
+  g.emit({ k: 'msg', s: offer.step.card, sub: (areaOf(g, offer.area) || {}).name || '' });
+  g.startRunStep(offer.step);
+}
+
+// the current objective is done: rewards, then evac's win, or the next vote
+export function runStepDone(g) {
+  const run = g.run, offer = run.offer, step = g.step;
+  const a = areaOf(g, step.area);
+  const tier = a ? a.tier : 1;
+  g.stepsDone++;
+  for (const p of g.players) {
+    g.givePoints(p, RUN.points(tier));
+    g.gainXp(p, RUN.xp(tier));
+  }
+  for (const r of offer.rewards) giveReward(g, r, tier);
+  g.emit({ k: 'stepdone', i: g.stepIdx });
+  if (run.phase === 'evac') {
+    g.result = 'win';
+    g.emit({ k: 'end', r: 'win' });
+    return;
+  }
+  run.last = step.area + ':' + step.id;
+  if (run.phase === 'finale') {
+    run.phase = 'overtime';
+    g.emit({ k: 'msg', s: 'The way out is open', sub: 'Evacuate now, or stay and push your luck' });
+  } else if (run.phase === 'overtime') run.links++;
+  else run.n++;
+  g.objectiveDone();
+  g.step = null;
+  g.ss = null;
+  openVote(g);
+}
+
+export const salvageMult = (run) => RUN.mult[Math.min(run.links, RUN.mult.length - 1)];
+
+function giveReward(g, kind, tier) {
+  const live = g.players.filter((p) => p.state !== 'dead');
+  if (kind === 'point') {
+    for (const p of g.players) p.webPts++;
+    g.emit({ k: 'note', p: -1, s: 'Everyone gets a skill point' });
+  } else if (kind === 'weapons') {
+    // a gun at each survivor's feet, rarer for harder areas and higher threat (at least Uncommon)
+    for (const p of g.players.filter((q) => q.state === 'alive')) {
+      const rarity = rollRarity(g.rng, (tier - 1) * 0.5 + g.threat * 0.15, 1);
+      const pool = g.gunsFor(rarity);
+      if (!pool.length) continue;
+      const wid = g.rng.pick(pool);
+      g.pickups.push({ id: g.nextId++, x: p.x, z: p.z, fx: p.x, fz: p.z, kind: 'weapon', wid, rarity, t: 150 });
+    }
+    g.emit({ k: 'note', p: -1, s: 'A weapon cache drops for everyone' });
+  } else if (kind === 'perk') {
+    for (const p of live) {
+      const left = Object.keys(PERKS).filter((k) => !p.perks[k]);
+      if (left.length) g.givePerk(p, g.rng.pick(left));
+    }
+    g.emit({ k: 'note', p: -1, s: 'Everyone gets a free perk' });
+  } else if (kind === 'supplies') {
+    for (const p of live) {
+      for (const w of p.weapons) if (w) g.refill(p, w);
+      g.addGrenades(p, 9);
+      if (p.state === 'alive') p.hp = p.maxHp;
+    }
+    g.emit({ k: 'note', p: -1, s: 'Supplies: ammo, grenades and health topped up' });
+  }
+}
+
+// ------------------------------------------------------------------ views
+// the vote as the snapshot carries it: offers [slot, area, tier, card, rewards], votes, seconds left
+export function voteView(g) {
+  const v = g.run && g.run.vote;
+  if (!v) return null;
+  return {
+    o: v.offers.map((o) => {
+      const a = areaOf(g, o.area) || {};
+      return [o.slot, a.name || '', a.tier || 1, o.step.card, o.rewards.join(',')];
+    }),
+    v: Object.entries(v.votes).map(([id, i]) => [+id, i]),
+    t: Math.max(0, Math.ceil(v.t)),
+  };
+}
+
+// run state for the HUD and the end screen: phase, objectives done, overtime links, Salvage
+// multiplier, final boss
+export function runView(g) {
+  const run = g.run;
+  return { ph: run.phase, n: run.n, ot: run.links, om: salvageMult(run), fb: ZOMBIES[run.final.zombie].name };
+}
+
+// Salvage multiplier a run ends with: a team that falls in overtime loses its last link
+export const endMult = (rn, win) => RUN.mult[Math.max(0, Math.min(rn.ot - (win || rn.ph !== 'overtime' ? 0 : 1), RUN.mult.length - 1))];
+
+export const areaName = (g, key) => (areaOf(g, key) || {}).name || '';

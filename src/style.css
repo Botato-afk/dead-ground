@@ -1531,6 +1531,121 @@ select {
   font-size: 14px;
   line-height: 1.3;
 }
+/* the run vote: one card per offer, side by side, high enough to keep the fight in view */
+#hud .vote {
+  position: absolute;
+  top: 120px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  box-sizing: border-box;
+  width: min(940px, calc(100vw - 32px));
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--parch);
+  color: var(--ink);
+  border: 3px solid var(--edge);
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  font-family: var(--font);
+  font-weight: 400;
+  text-shadow: none;
+  pointer-events: auto;
+}
+#hud .vote.show {
+  display: flex;
+}
+.vote-title {
+  font-size: 17px;
+  text-align: center;
+}
+.vote-cards {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 8px;
+}
+.vote-card {
+  --c: #8a7a66;
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  grid-template-rows: auto auto 1fr auto auto;
+  gap: 3px 10px;
+  padding: 10px;
+  background: var(--cream);
+  border: 2px solid var(--edge);
+  border-top: 7px solid var(--c);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.vote-card:hover {
+  background: #fff8e6;
+}
+.vote-card.mine {
+  box-shadow: 0 0 0 3px var(--c);
+}
+.vote-card.middle {
+  --c: #4f8f4a;
+}
+.vote-card.right {
+  --c: #c0392b;
+}
+.vote-card.finale {
+  --c: #7a2a8a;
+}
+.vote-card.evac {
+  --c: #2f7fb5;
+}
+.vote-card .lu-key {
+  grid-row: span 2;
+}
+.vote-slot {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--c);
+}
+.vote-area {
+  font-size: 16px;
+}
+.vote-area span {
+  font-size: 11px;
+  color: #c0392b;
+}
+.vote-text,
+.vote-chips,
+.vote-count {
+  grid-column: 1 / -1;
+}
+.vote-text {
+  font-size: 15px;
+  line-height: 1.3;
+  color: #4a3828;
+}
+.vote-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.vote-chip {
+  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: 9px;
+  background: var(--wood);
+  color: var(--gold);
+}
+.vote-count {
+  min-height: 16px;
+  font-size: 13px;
+  color: var(--c);
+}
+.vote-hint {
+  font-size: 13px;
+  text-align: center;
+  color: #7a6450;
+}
 #hud .weapon {
   position: absolute;
   right: 16px;

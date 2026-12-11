@@ -7,6 +7,13 @@ import { kindLabel } from './game/webfx.js';
 import { gunIconURL, hex, reviveIcon } from './render/sprites.js';
 import { resolveBinds, keyName } from './keybinds.js';
 import { themeAt } from './game/regions.js';
+import { REWARDS } from './game/run.js';
+
+// the objective title's stage in a run
+const runStage = (rn, o) => (!rn ? '' : rn.ph === 'finale' ? 'Finale' : rn.ph === 'overtime' ? `Overtime · Salvage ×${rn.om}` : rn.ph === 'evac' ? 'Evac' : `Objective ${o.i + 1}`);
+
+// run votes: what each offer's position means
+const VOTE_SLOT = { left: 'Stay here', middle: 'Next door', right: 'Danger', finale: 'Finale', evac: 'Evacuate' };
 
 const $ = (root, sel) => root.querySelector(sel);
 // replay a CSS animation: drop the class, force a reflow, put it back
@@ -32,6 +39,7 @@ export class Hud {
       <div class="msg"><div class="msg-main"></div><div class="msg-sub"></div></div>
       <div class="notes"></div>
       <div class="levelup"><div class="lu-title"></div><div class="lu-cards"></div><div class="lu-hint">Esc: save the point for later</div></div>
+      <div class="vote"><div class="vote-title"></div><div class="vote-cards"></div><div class="vote-hint">Click a card or press its number. No votes: the first one.</div></div>
       <div class="prompt"><div class="prompt-text"></div><div class="prompt-bar"><div></div></div></div>
       <div class="player card">
         <div class="pts-row"><span class="coin">●</span><span class="pts"></span><span class="pts-pop"></span></div>
@@ -64,7 +72,7 @@ export class Hud {
       grenades: q('.grenades'), perks: q('.perks'), wIcon: q('.w-icon'), wRarity: q('.w-rarity'), wName: q('.w-name'),
       mag: q('.mag'), res: q('.res'), wAlt: q('.w-alt'), reload: q('.w-reload'), reloadFill: q('.w-reload .fill'),
       vignette: q('.vignette'), down: q('.down-overlay'), downSub: q('.down-sub'), score: q('.scoreboard'), flash: q('.whiteflash'),
-      crosshair: q('.crosshair'), levelup: q('.levelup'), luCards: q('.lu-cards'), luTitle: q('.lu-title'),
+      crosshair: q('.crosshair'), vote: q('.vote'), voteCards: q('.vote-cards'), voteTitle: q('.vote-title'), levelup: q('.levelup'), luCards: q('.lu-cards'), luTitle: q('.lu-title'),
       xpLvl: q('.xp-lvl'), xpFill: q('.xp-bar div'), xpBoons: q('.xp-boons'), abKey: q('.ab-key'),
       bigmap: q('.bigmap'), bigmapCv: q('.bigmap-cv'), bigmapTitle: q('.bigmap-title'), bigmapHint: q('.bigmap-hint'),
     };
@@ -80,12 +88,43 @@ export class Hud {
     this.showScore = false;
     this.onPick = null;
     this.offer = []; // skill-web quick pick: node ids on offer, set by the session each frame
+    this.onVote = null;
     this.el.luCards.addEventListener('mousedown', (e) => {
       const card = e.target.closest('[data-pick]');
       if (!card) return;
       e.stopPropagation();
       if (this.onPick) this.onPick(+card.dataset.pick);
     });
+    this.el.voteCards.addEventListener('mousedown', (e) => {
+      const card = e.target.closest('[data-vote]');
+      if (!card) return;
+      e.stopPropagation();
+      if (this.onVote) this.onVote(+card.dataset.vote);
+    });
+  }
+
+  // the run vote: a card per offer, with who voted for it
+  updateVote(V, me) {
+    const el = this.el;
+    el.vote.classList.toggle('show', !!V);
+    if (!V) {
+      this.voteKey = '';
+      return;
+    }
+    this.set('voteTitle', el.voteTitle, `Choose the next objective · ${V.t}s`);
+    const mine = (V.v.find(([id]) => id === me.id) || [])[1];
+    const key = JSON.stringify([V.o, V.v]);
+    if (key === this.voteKey) return;
+    this.voteKey = key;
+    el.voteCards.innerHTML = V.o.map(([slot, area, tier, card, rewards], i) => {
+      const n = V.v.filter(([, k]) => k === i).length;
+      const chips = rewards ? rewards.split(',').map((r) => `<span class="vote-chip">${REWARDS[r] || r}</span>`).join('') : '';
+      return `<div class="vote-card ${slot} ${mine === i ? 'mine' : ''}" data-vote="${i + 1}">
+        <div class="lu-key">${i + 1}</div><div class="vote-slot">${VOTE_SLOT[slot] || slot}</div>
+        <div class="vote-area">${esc(area)} <span>${'◆'.repeat(tier)}</span></div>
+        <div class="vote-text">${esc(card)}</div><div class="vote-chips">${chips}</div>
+        <div class="vote-count">${n ? '✔'.repeat(n) : ''}</div></div>`;
+    }).join('');
   }
 
   setWorld(world, map) {
@@ -295,7 +334,8 @@ export class Hud {
     if (this.msgT <= 0) el.msg.classList.remove('show');
 
     const o = snap.O;
-    this.set('objTitle', el.objTitle, o.n ? `${this.map.name} · Quest ${o.i + 1}/${o.n}` : `${this.map.name} · Endless`);
+    this.set('objTitle', el.objTitle, o.ar ? `${o.ar} · ${runStage(snap.rn, o)}` : o.n ? `${this.map.name} · Quest ${o.i + 1}/${o.n}` : `${this.map.name} · Endless`);
+    this.updateVote(snap.V, me);
     this.set('objText', el.objText, o.text);
     this.set('objProg', el.objProg, o.prog);
     this.set('round', el.roundNum, String(Math.floor(snap.th || 1)));

@@ -33,6 +33,11 @@ function bot(game, p, god) {
   if (botRng() < 0.01) input.acts.melee = true;
   if (botRng() < 0.02) input.acts.usePress = true;
   if (botRng() < 0.003) input.acts.swap = true;
+  // run votes: any offer, but evac as soon as it's there (sent 1-based, as the client does)
+  if (game.run && game.run.vote) {
+    const offers = game.run.vote.offers, evac = offers.findIndex((o) => o.slot === 'evac');
+    input.acts.vote = 1 + (evac >= 0 ? evac : Math.floor(botRng() * offers.length));
+  }
   // spend web points the way a player does: through the input, one card at a time
   if (p.webPts > 0) {
     const id = botPick(p, p.skill);
@@ -71,6 +76,12 @@ for (const m of MAPS) {
   run(`map${m.id} story god 4p`, { mapId: m.id, mode: 'story', players: 4, charOffset: m.id }, 1800, true, true);
   run(`map${m.id} story normal 2p`, { mapId: m.id, mode: 'story', players: 2, charOffset: m.id }, 240, false, false);
   run(`map${m.id} endless god 3p`, { mapId: m.id, mode: 'endless', players: 3, charOffset: m.id }, 900, true, false);
+}
+// runs: every map built from areas, played start to evac
+for (const m of MAPS.filter((m) => m.areas)) {
+  run(`map${m.id} run god solo`, { mapId: m.id, mode: 'run', players: 1, charOffset: m.id }, 1800, true, true);
+  run(`map${m.id} run god 4p`, { mapId: m.id, mode: 'run', players: 4, charOffset: m.id, seed: 99 }, 1800, true, true);
+  run(`map${m.id} run normal 2p`, { mapId: m.id, mode: 'run', players: 2, charOffset: m.id }, 240, false, false);
 }
 // Solo "Second Wind": first down self-revives after 3s, second down ends the game.
 {

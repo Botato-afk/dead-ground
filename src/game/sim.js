@@ -8,6 +8,7 @@ import { NODES, ROOT_ID, NODE_INDEX, blockReason, modsFor } from '../data/web.js
 import { CONTAINERS, RESTOCK_CHANCE } from '../data/loot.js';
 import { createWorld } from './mapgen.js';
 import { findSlots, stepQueries, queryLabel, checkWorld } from './modules.js';
+import { startRun, updateRun, castVote, runStepDone, voteView, runView, areaAt, areaName } from './run.js';
 import { FlowField } from './flowfield.js';
 import { mulberry32 } from './rng.js';
 import { moveCircle, cellBlocked, bulletBlocked, circleBlocked, rayGrid, hasLOS, rayCircle, wallCells, clearPath, aimClamp, lobVelocity } from './physics.js';
@@ -15,6 +16,7 @@ import { moveCircle, cellBlocked, bulletBlocked, circleBlocked, rayGrid, hasLOS,
 export { MAPS, getMap, createWorld, mulberry32, findSlots, checkWorld };
 export { MODULES } from '../data/modules/index.js';
 export { AREAS } from '../data/areas.js';
+export { RUN, REWARDS, makeObjective, areaAt } from './run.js';
 export * as WEB from '../data/web.js';
 export { SKILLS, SKILL_IDS } from '../data/skills.js';
 export { quickPickOffer, laneOf, botPick, autoAllocate } from './webfx.js'; // level-up cards (client and bots)
@@ -228,14 +230,19 @@ export class Game {
     if (this.world.spots.box.length) this.box.spot = this.rng.int(0, this.world.spots.box.length - 1);
     players.forEach((pp, i) => this.addPlayer(pp, i));
     this.containers = this.world.spots.loot.map((s, i) => ({ id: i, x: s.x, z: s.z, box: s.box, kind: s.kind, full: true, prog: 0 }));
-    this.story = mode === 'story' ? this.map.story : null;
+    // story mode follows the map's story; a run (src/game/run.js) builds its steps as it goes
+    if (mode === 'run' && !this.world.areas.length) throw new Error(`${this.map.name} has no areas to run`);
+    this.story = mode === 'story' ? this.map.story : mode === 'run' ? { steps: [] } : null;
+    this.run = null;
     // every place the story asks for must exist before the run starts
-    if (this.story) for (const st of this.story.steps) for (const q of stepQueries(st)) if (!findSlots(this.world, q).length) this.missingSlot(q);
+    if (mode === 'story') for (const st of this.story.steps) for (const q of stepQueries(st)) if (!findSlots(this.world, q).length) this.missingSlot(q);
     this.stepIdx = -1;
     this.step = null;
     this.ss = null;
-    if (this.story) this.startStep(0);
-    this.emit({ k: 'msg', s: mode === 'story' ? this.map.name : this.map.name + ' — Endless', sub: mode === 'story' ? this.story.steps[0].text : 'Survive as long as you can.' });
+    if (mode === 'story') this.startStep(0);
+    if (mode === 'run') startRun(this);
+    const sub = mode === 'story' ? this.story.steps[0].text : mode === 'run' ? 'Vote for your first objective' : 'Survive as long as you can.';
+    this.emit({ k: 'msg', s: mode === 'endless' ? this.map.name + ' — Endless' : this.map.name, sub });
   }
 
   get n() {
@@ -622,6 +629,7 @@ export class Game {
     this.updatePickups(dt);
     this.updateBox(dt);
     this.updateForge(dt);
+    if (this.run) updateRun(this, dt);
     if (this.story) this.updateStory(dt);
     if (this.players.length && !this.players.some((p) => p.state === 'alive' || p.selfRevive)) {
       this.result = 'lose';
@@ -700,6 +708,7 @@ export class Game {
     const acts = p.acts;
     p.acts = {};
     if (Array.isArray(acts.alloc)) for (const id of acts.alloc.slice(0, 8)) this.allocate(p, id);
+    if (acts.vote) this.vote(p, (acts.vote | 0) - 1); // sent 1-based (acts drop falsy values)
     if (p.state === 'dead') {
       if (this.time - p.deadAt >= THREAT.respawn) this.respawnPlayer(p);
       return;
@@ -1269,7 +1278,8 @@ export class Game {
       ss.got++;
       this.emit({ k: 'soul', x: z.x, z: z.z, x2: ss.zone.x, z2: ss.zone.z });
     }
-    if (this.step && this.step.type === 'hunt' && !ss.waiting && z.type === this.step.zombie && ss.got < ss.need) ss.got++;
+    // a run's hunt only counts kills in its area
+    if (this.step && this.step.type === 'hunt' && !ss.waiting && z.type === this.step.zombie && ss.got < ss.need && (!this.run || (areaAt(this.world, z.x, z.z) || {}).key === this.step.area)) ss.got++;
     if (kind === 'devour') return;
     // XP: killer gets full, teammates a share (bosses: everyone gets full)
     const xp = Math.round(z.def.points / 5);
@@ -2401,11 +2411,7 @@ export class Game {
           cost: pk.cost,
           text: '[E] ' + pk.name + ': ' + pk.desc + ' — ' + pk.cost,
           act: () => {
-            p.perks[s.perk] = true;
-            if (s.perk === 'tough') {
-              p.maxHp = p.baseMaxHp * 2;
-              p.hp = p.maxHp;
-            }
+            this.givePerk(p, s.perk);
             this.emit({ k: 'sfx', s: 'perk', x: s.x, z: s.z });
           },
         };
@@ -3887,6 +3893,7 @@ export class Game {
   // A random slot matching query q (a tag, or { tag, area?, module? }), preferring ones not in `used`.
   // A single match uses no randomness, so maps whose story names one place per tag play as before.
   pickSlot(q, used) {
+    if (q && typeof q === 'object' && Number.isFinite(q.x)) return q; // a run already chose the place
     const all = findSlots(this.world, q);
     const fresh = used ? all.filter((s) => !used.has(s)) : all;
     const c = fresh.length ? fresh : all;
@@ -3907,7 +3914,7 @@ export class Game {
     const at = (q) => this.pickSlot(q);
     for (const d of step.openDoors || []) this.openDoor(d);
     if (step.type === 'collect') {
-      const cands = this.rng.shuffle([...findSlots(this.world, step.spots)]);
+      const cands = Array.isArray(step.spots) ? step.spots : this.rng.shuffle([...findSlots(this.world, step.spots)]);
       if (!cands.length) this.missingSlot(step.spots);
       ss.got = 0;
       ss.need = Math.min(step.count, cands.length);
@@ -3917,7 +3924,7 @@ export class Game {
       ss.stations = step.spots.map((q) => {
         const s = this.pickSlot(q, used);
         used.add(s);
-        return { name: typeof q === 'string' ? q : q.tag, x: s.x, z: s.z, prog: 0, done: false };
+        return { name: typeof q === 'string' ? q : q.tag || (q.tags && q.tags[0]), x: s.x, z: s.z, prog: 0, done: false };
       });
     } else if (step.type === 'souls') {
       ss.got = 0;
@@ -3993,7 +4000,26 @@ export class Game {
     this.pickups.push({ id: this.nextId++, kind: 'item', item, label, x, z });
   }
 
+  // a run's step: it joins the run's list of steps and starts now
+  startRunStep(step) {
+    this.story.steps.push(step);
+    this.startStep(this.story.steps.length - 1);
+  }
+
+  vote(p, i) {
+    return !!this.run && castVote(this, p, i);
+  }
+
+  givePerk(p, key) {
+    p.perks[key] = true;
+    if (key === 'tough') {
+      p.maxHp = p.baseMaxHp * 2;
+      p.hp = p.maxHp;
+    }
+  }
+
   completeStep() {
+    if (this.run) return runStepDone(this);
     this.stepsDone++;
     for (const p of this.players) this.givePoints(p, 250);
     this.emit({ k: 'stepdone', i: this.stepIdx });
@@ -4126,8 +4152,13 @@ export class Game {
     if (!this.story) {
       return { text: 'Endless Survival — hold out as long as you can.', prog: '', mk: [], zone: null, i: 0, n: 0 };
     }
+    if (this.run && !this.step) {
+      const v = this.run.vote;
+      return { text: 'Vote for your next objective', prog: v ? Math.max(0, Math.ceil(v.t)) + 's' : '', mk: [], zone: null, i: this.stepIdx + 1, n: 0, ar: areaName(this, this.run.area) };
+    }
     const step = this.step, ss = this.ss;
-    const o = { text: step.text, prog: '', mk: [], zone: null, i: this.stepIdx, n: this.story.steps.length };
+    const o = { text: step.text, prog: '', mk: [], zone: null, i: this.stepIdx, n: this.run ? 0 : this.story.steps.length };
+    if (this.run) o.ar = areaName(this, step.area);
     if (ss.waiting) {
       o.prog = this.threat < (step.threat || 0) ? 'Begins at threat ' + step.threat : 'Begins shortly';
     } else if (step.type === 'collect') {
@@ -4139,6 +4170,10 @@ export class Game {
     } else if (step.type === 'souls') {
       o.prog = ss.got + ' / ' + ss.need + ' souls';
       o.zone = [ss.zone.x, ss.zone.z, ss.zone.r];
+    } else if (step.type === 'hunt' && step.goto && !this.players.some((p) => p.state === 'alive' && (areaAt(this.world, p.x, p.z) || {}).key === step.area)) {
+      // a run's hunt counts kills in its area only: send the team there first
+      o.prog = ss.got + ' / ' + ss.need + ' — go to the ' + areaName(this, step.area);
+      o.mk.push([step.goto.x, step.goto.z, 1]);
     } else if (step.type === 'hunt') {
       o.prog = ss.got + ' / ' + ss.need + ' ' + ZOMBIES[step.zombie].name + 's';
       for (const z of this.zombies) if (z.type === step.zombie && z.state !== 'rise' && o.mk.length < 12) o.mk.push([z.x, z.z, 2]);
@@ -4177,6 +4212,8 @@ export class Game {
     return {
       t: r2(this.time),
       th: Math.floor(this.threat * 10) / 10,
+      // run mode: its state, and the vote while one is open
+      ...(this.run ? { rn: runView(this), ...(this.run.vote ? { V: voteView(this) } : {}) } : {}),
       P: this.players.map((p) => ({
         id: p.id, n: p.name, c: p.char, x: r2(p.x), z: r2(p.z), a: r2(p.ang), hp: Math.ceil(p.hp), mh: p.maxHp,
         s: STATE_CODE[p.state], w: p.weapons.map((w) => (w ? [w.id, w.forged || 0, w.mag, w.reserve, w.rarity || 0, this.wstat(p, w).mag, w.fkills || 0] : null)), cw: p.cur,

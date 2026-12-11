@@ -1,7 +1,8 @@
 // Maps built from data: modules placed in areas, areas placed on the map.
 //
 // MODULE (src/data/modules/): one point of interest, built in its own local coordinates.
-//   { size: [w, d],                       footprint in cells; everything it builds stays inside
+//   { name,                               how objectives refer to it ("the barn")
+//     size: [w, d],                       footprint in cells; everything it builds stays inside
 //     doors: [{ side, at, w }],           openings on the footprint edge (n/s: `at` cells from the
 //                                         west, w/e: from the north) that must open onto free ground
 //     theme?,                             optional look of its own (kept on world.modules)
@@ -12,7 +13,9 @@
 //   { key, name, tier, size: [w, d], theme, zombies, roles: [tags every run may pick from: each
 //     needs 3+ slots], paths: [{ pts, w }], modules: [{ m, at: [x, z], rot?, flip?, id? }],
 //     props: [[shape, ...args]] (one-off loot, cars, flowers), slots: [{ tags, at, ...extra }],
-//     filler: { trees, bushes, rocks, flowers } }
+//     filler: { trees, bushes, rocks, flowers },
+//     boss?: { zombie, spot },            the boss that lives here (run mode: finale or hunt)
+//     objectives: [template] }            what a run can ask for here (see src/game/run.js)
 //
 // MAP (src/data/maps.js): { size, theme, areas: [{ area, at: [x, z] }], neighbours: [[a, b]],
 //   border?: { thickness, density } } instead of build(c).
@@ -153,6 +156,8 @@ export function buildAreas(base, world, mapDef) {
     theme: def.theme || mapDef.theme,
     zombies: def.zombies || mapDef.zombies,
     roles: def.roles || [],
+    boss: def.boss || null,
+    objectives: def.objectives || [],
     neighbours: [],
   }));
   const byKey = Object.fromEntries(world.areas.map((a) => [a.key, a]));

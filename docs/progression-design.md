@@ -168,7 +168,11 @@ The per-run skill web (`docs/skill-web-design.md`) assumes a roguelike run that 
   1. **Engine for a big map:** pathing limited to a range around players, lazy ground painting, snapshots culled by distance, themes per area.
   2. **Module system:** module, area and map data, tagged slots, and one old map ported to prove it.
   3. **Threat and continuous spawning,** plus `threatScale` and "once per objective" in the skill web. Includes the downed and respawn rules, since respawning used to happen at round starts. **Built:** `THREAT` in `sim.js` holds its constants (creep, calm, ambient share, roaming packs, respawn wait).
-  4. **Objectives on tags, the vote, and run flow:** start, finale offer, boss, evac, overtime.
+  4. **Objectives on tags, the vote, and run flow:** start, finale offer, boss, evac, overtime. **Built**, as a "Run (preview)" lobby mode on Harvest Farm (its two areas):
+     - `src/game/run.js` holds the run flow and its constants (`RUN`, `REWARDS`); each area's objective templates and home boss are in `src/data/areas.js`.
+     - Rewards for now: skill point, weapon cache (a gun at each survivor's feet), free perk, supplies. Bargains wait for the economy rethink. The right ("danger") offer and boss hunts always include a skill point.
+     - A run's hunt counts kills inside its area only, and points a team that's elsewhere to the area.
+     - While a vote is open, number keys vote (not weapon slots or quick picks).
   5. **The other areas, ported:** the nine-area map.
   6. **Salvage score UI, loot formula, lobby and menus,** and removing endless, story and debris doors.
   7. **Budget harness on the new mode,** and tuning to the 20–25 minute, 24-point targets.

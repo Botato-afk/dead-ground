@@ -1,9 +1,11 @@
 // Farm points of interest (Harvest Farm, ported). Local coordinates: (0, 0) is the footprint's
 // north-west corner. Format and slot tags: see src/game/modules.js and src/data/modules/index.js.
+// name: how objectives refer to the place ("Hold the barn").
 
 export const FARM_MODULES = {
   // The farmhouse with the ham radio, and its porch lamps
   farmhouse: {
+    name: 'the farmhouse',
     size: [16, 16],
     doors: [
       { side: 's', at: 7, w: 3 },
@@ -28,6 +30,7 @@ export const FARM_MODULES = {
 
   // The big red barn: the Harvester's lair and where the fuel can starts
   barn: {
+    name: 'the barn',
     size: [22, 17],
     doors: [
       { side: 's', at: 8, w: 5 },
@@ -47,6 +50,7 @@ export const FARM_MODULES = {
 
   // Two grain silos and a tractor
   silos: {
+    name: 'the silos',
     size: [6, 17],
     build(m) {
       m.solid(1, 1, 3, 3, { kind: 'silo', h: 4 });
@@ -59,6 +63,7 @@ export const FARM_MODULES = {
 
   // Fenced crop field with a scarecrow
   cropfield: {
+    name: 'the crop field',
     size: [34, 27],
     doors: [
       { side: 's', at: 4, w: 4 },
@@ -83,6 +88,7 @@ export const FARM_MODULES = {
 
   // Helipad in the meadow: the flares and the chopper's landing zone
   helipad: {
+    name: 'the helipad',
     size: [13, 13],
     build(m) {
       m.decor('helipad', 6, 6, {});
@@ -92,6 +98,7 @@ export const FARM_MODULES = {
   },
 
   windmill: {
+    name: 'the windmill',
     size: [5, 7],
     build(m) {
       m.solid(1, 1, 3, 3, { kind: 'windmill', h: 5 });
@@ -102,6 +109,7 @@ export const FARM_MODULES = {
 
   // Well with a hand pump
   well: {
+    name: 'the well',
     size: [2, 4],
     build(m) {
       m.solid(0, 0, 2, 2, { kind: 'well', h: 1.2, low: true });
@@ -111,6 +119,7 @@ export const FARM_MODULES = {
 
   // Tool shed behind debris (rare chest inside)
   toolshed: {
+    name: 'the tool shed',
     size: [13, 11],
     doors: [{ side: 'e', at: 5, w: 2 }],
     build(m) {
@@ -124,6 +133,7 @@ export const FARM_MODULES = {
 
   // Pond with a dock and reeds
   pond: {
+    name: 'the pond',
     size: [26, 18],
     build(m) {
       m.pond(12, 8, 9, 6);
@@ -137,6 +147,7 @@ export const FARM_MODULES = {
 
   // Fruit orchard: a 5 x 6 grid of trees
   orchard: {
+    name: 'the orchard',
     size: [19, 21],
     build(m) {
       for (let x = 2; x <= 18; x += 4) for (let z = 0; z <= 20; z += 4) m.tree(x, z, 0.8, 'fruit');
@@ -148,6 +159,7 @@ export const FARM_MODULES = {
 
   // Survivors' camp: campfire, logs and a tent
   camp: {
+    name: 'the camp',
     size: [12, 9],
     build(m) {
       m.campfire(5, 4);
@@ -162,6 +174,7 @@ export const FARM_MODULES = {
 
   // Little fenced graveyard
   graveyard: {
+    name: 'the graveyard',
     size: [14, 10],
     build(m) {
       for (const [x, z] of [[2, 2], [5, 2], [8, 2], [2, 6], [5, 6], [8, 6], [11, 4]]) m.grave(x, z);

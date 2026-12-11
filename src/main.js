@@ -8,6 +8,11 @@ import { Net, DEFAULT_PORT, PROTOCOL, normalizeCode } from './net.js';
 import { Session } from './session.js';
 import { measureRefresh } from './render/renderer.js';
 import { esc } from './hud.js';
+import { endMult } from './game/run.js';
+
+// what a run is, for the lobby and the intro (run mode is a preview until the nine-area map)
+const RUN_BLURB =
+  'A run: after each objective your team votes on the next one: stay in the area you are in, move next door, or head somewhere dangerous for better rewards. From the fifth objective on you can face the final boss; beat it and the way out opens, or stay for overtime and a bigger Salvage multiplier.';
 // test / automation harnesses (also perf, trailer, stresslive below): used only under __HARNESS__,
 // so release builds leave them out
 import { runSmoke, runCrashTest } from './smoke.js';
@@ -611,6 +616,8 @@ class App {
   setMode(mode) {
     if (!this.lobby || this.lobby.kind === 'client' || this.lobby.mode === mode) return;
     this.lobby.mode = mode;
+    // a run needs a map built from areas
+    if (mode === 'run' && !getMap(this.lobby.mapId).areas) this.lobby.mapId = MAPS.find((m) => m.areas).id;
     this.syncLobby(true);
   }
 
@@ -618,6 +625,7 @@ class App {
     if (!this.lobby || this.lobby.kind === 'client') return;
     if (id > this.lobby.unlocked) return this.toast('Beat the previous map to unlock this one.');
     if (id === this.lobby.mapId) return;
+    if (this.lobby.mode === 'run' && !getMap(id).areas) return this.toast('Only Harvest Farm is built for runs so far.');
     this.lobby.mapId = id;
     this.syncLobby(true);
   }
@@ -669,7 +677,7 @@ class App {
       return `<button class="map-card ${m.id === L.mapId ? 'selected' : ''} ${locked ? 'locked' : ''}" data-map="${m.id}" ${isClient ? 'disabled' : ''}>
         <span class="mc-name">${m.id}. ${m.name} ${locked ? '🔒' : done ? '✔' : ''}</span>
         <span class="mc-sub">${m.subtitle}</span>
-        <span class="mc-tag">${locked ? 'Complete map ' + (m.id - 1) + ' to unlock' : best ? 'Endless best: round ' + best : ''}</span>
+        <span class="mc-tag">${L.mode === 'run' && !m.areas ? 'Not built for runs yet' : locked ? 'Complete map ' + (m.id - 1) + ' to unlock' : best ? 'Endless best: threat ' + best : ''}</span>
       </button>`;
     }).join('');
     $$('[data-map]').forEach((b) => b.addEventListener('click', () => this.selectMap(+b.dataset.map)));
@@ -679,7 +687,7 @@ class App {
     const m = getMap(L.mapId);
     const zeds = m.zombies.map((z) => ZOMBIES[z.type].name);
     $('#map-detail').innerHTML = `<h4>${m.name}</h4><div class="md-sub">${m.subtitle}</div>
-      <div>${L.mode === 'story' ? esc(m.story.intro) : 'Endless Survival: no objectives — just rounds that never stop. A boss arrives every 5 rounds. How long can you last?'}</div>
+      <div>${L.mode === 'story' ? esc(m.story.intro) : L.mode === 'run' ? RUN_BLURB : 'Endless Survival: no objectives, and the threat keeps climbing. A boss arrives every 5 threat levels. How long can you last?'}</div>
       <div class="chips">${zeds.map((z) => `<span class="chip zed">${z}</span>`).join('')}
         ${m.miniboss ? `<span class="chip boss">Mini-boss: ${ZOMBIES[m.miniboss].name}</span>` : ''}
         <span class="chip boss">Boss: ${ZOMBIES[m.boss].name}</span></div>
@@ -793,9 +801,9 @@ class App {
 
   showIntro(opts) {
     const m = getMap(opts.mapId);
-    $('#intro-sub').textContent = opts.mode === 'story' ? `Map ${m.id} of 5 — ${m.subtitle}` : 'Endless Survival';
+    $('#intro-sub').textContent = opts.mode === 'story' ? `Map ${m.id} of 5 — ${m.subtitle}` : opts.mode === 'run' ? 'Run (preview)' : 'Endless Survival';
     $('#intro-title').textContent = m.name;
-    $('#intro-text').textContent = opts.mode === 'story' ? m.story.intro : 'No rescue is coming. Survive as many rounds as you can. A boss rises every fifth round.';
+    $('#intro-text').textContent = opts.mode === 'story' ? m.story.intro : opts.mode === 'run' ? RUN_BLURB : 'No rescue is coming. Survive as long as you can as the threat climbs. A boss rises every fifth threat level.';
     $('#intro-steps').innerHTML = opts.mode === 'story' ? m.story.steps.map((s) => `<li>${esc(s.text)}</li>`).join('') : '';
     $('#intro-extra').textContent = `New weapons: ${m.newWeapons.map((w) => WEAPONS[w].name).join(', ')} · Boss: ${ZOMBIES[m.boss].name}`;
     $('#intro-go').textContent = this.session.role === 'solo' ? 'Begin' : 'Close';
@@ -865,6 +873,9 @@ class App {
     const kills = me ? me.k : 0;
     let salvage = kills * 2 + Math.floor(snap.th) * 15 + Math.floor((me ? me.er : 0) / 100);
     if (mode === 'story') salvage += snap.steps * 40 + (win ? 300 * m.id : 0);
+    // a run: its objectives and the win, all times the overtime multiplier (provisional scoring)
+    const mult = mode === 'run' && snap.rn ? endMult(snap.rn, win) : 1;
+    if (mode === 'run') salvage = Math.round((salvage + snap.steps * 40 + (win ? 600 : 0)) * mult);
     p.salvage += salvage;
     p.stats.kills += kills;
     p.stats.games++;
@@ -893,8 +904,12 @@ class App {
     }
     const title = $('#end-title');
     title.className = win ? 'win' : 'lose';
-    title.textContent = win ? (m.id === 5 ? 'YOU SURVIVED' : 'ESCAPED!') : mode === 'endless' ? `REACHED THREAT ${Math.floor(snap.th)}` : 'YOU DIED';
-    $('#end-text').textContent = win ? m.story.outro + (m.id === 5 ? ' — Thanks for playing DEAD GROUND.' : '') : mode === 'endless' ? `Best on ${m.name}: threat ${p.best[m.id]}` : `The horde overran ${m.name} at threat ${Math.floor(snap.th)}.`;
+    title.textContent = win ? (m.id === 5 && mode === 'story' ? 'YOU SURVIVED' : 'ESCAPED!') : mode === 'endless' ? `REACHED THREAT ${Math.floor(snap.th)}` : 'YOU DIED';
+    $('#end-text').textContent = mode === 'run'
+      ? win
+        ? `You got out of ${m.name} after ${snap.steps} objectives${mult > 1 ? `, with a ×${mult} Salvage multiplier from overtime` : ''}.`
+        : `The horde overran ${m.name} at threat ${Math.floor(snap.th)}.`
+      : win ? m.story.outro + (m.id === 5 ? ' — Thanks for playing DEAD GROUND.' : '') : mode === 'endless' ? `Best on ${m.name}: threat ${p.best[m.id]}` : `The horde overran ${m.name} at threat ${Math.floor(snap.th)}.`;
     $('#end-stats').innerHTML = `<table><tr><th>Survivor</th><th>Character</th><th>Kills</th><th>Points earned</th><th>Downs</th><th>Revives</th></tr>
       ${snap.P.map((q) => `<tr><td>${esc(q.n)}</td><td>${charOf(q.c).name}</td><td>${q.k}</td><td>${q.er}</td><td>${q.dn}</td><td>${q.rvs}</td></tr>`).join('')}</table>`;
     $('#end-reward').innerHTML = `+${salvage} Salvage earned (total ${p.salvage})${unlockedNew ? `<br>🔓 Unlocked: ${getMap(m.id + 1).name}` : ''}`;

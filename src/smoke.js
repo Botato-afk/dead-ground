@@ -2,7 +2,7 @@
 // Plays every map briefly with a bot, takes screenshots, and exercises networking.
 import { Game, autoAllocate, WEB, cullSnapshot } from './game/sim.js';
 import { registerBigWorld, BIG_ID } from './harness/bigworld.js';
-import { MAPS } from './data/maps.js';
+import { MAPS, getMap } from './data/maps.js';
 import { Net, PROTOCOL } from './net.js';
 import { resolveBinds } from './keybinds.js';
 import { Input } from './input.js';
@@ -448,6 +448,31 @@ export async function runSmoke(app) {
       } else {
         app.endSession();
       }
+    }
+
+    // ---------------- a run: the vote panel, voting with a number key, the objective it starts
+    {
+      app.openLobby('solo');
+      app.setMode('run');
+      check('run-mode-picks-an-area-map', app.lobby.mode === 'run' && !!getMap(app.lobby.mapId).areas);
+      app.lobbyStart();
+      await wait(400);
+      await shot('03d-run-intro');
+      app.closeIntro();
+      const s = app.session, g = s.game;
+      s.input.sample = () => ({ mx: 0, mz: 0, ax: g.players[0].x + 3, az: g.players[0].z, fire: false, use: false, acts: {} });
+      await wait(500);
+      const panel = document.querySelector('#hud .vote');
+      check('run-vote-panel-shows', !!panel && panel.classList.contains('show') && panel.querySelectorAll('.vote-card').length === 3);
+      await shot('run-vote');
+      const want = g.run.vote.offers[1];
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit2' }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Digit2' }));
+      await wait(400);
+      check('run-vote-by-number-key', !g.run.vote && g.run.offer === want && !panel.classList.contains('show'));
+      check('run-objective-title', /Objective 1/.test(document.querySelector('#hud .obj-title').textContent), document.querySelector('#hud .obj-title').textContent);
+      await shot('run-objective');
+      app.endSession();
     }
 
     // ---------------- the harness's big test world: four areas, each with its own look

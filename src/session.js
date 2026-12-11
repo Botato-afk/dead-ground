@@ -85,6 +85,7 @@ export class Session {
     this.hud = new Hud(hudRoot);
     this.hud.setWorld(this.world, this.map);
     this.hud.onPick = (i) => this.pick(i);
+    this.hud.onVote = (i) => this.castVote(i);
     this.web = new WebView(hudRoot, { onTake: (id) => this.takeNode(id) });
     this.binds = resolveBinds(this.app.profile.settings.keys);
     this.hud.setKeys(this.binds);
@@ -152,6 +153,12 @@ export class Session {
     }
     const digit = DIGITS[code];
     if (digit && down && !e.repeat) {
+      // a run vote takes the number keys while it's open
+      const V = this.snap && this.snap.V;
+      if (V && !this.web.open) {
+        if (digit <= V.o.length) this.castVote(digit);
+        return true;
+      }
       if (this.offer.length && !this.web.open) {
         if (digit <= this.offer.length) this.pick(digit);
         return true;
@@ -164,6 +171,16 @@ export class Session {
       return true;
     }
     return false;
+  }
+
+  // vote for run offer i (1-based, as it's sent: acts drop falsy values)
+  castVote(i) {
+    if (this.role === 'client') this.pendingActs.vote = i;
+    else {
+      const p = this.game.players.find((q) => q.id === this.localId);
+      if (p) this.game.vote(p, i - 1);
+    }
+    this.app.audio.play('pickup');
   }
 
   // take quick-pick card i (1-based)
@@ -358,7 +375,8 @@ export class Session {
     this.snap = snap;
     const me = snap.P.find((p) => p.id === this.localId);
     this.updateWeb(me);
-    this.hud.offer = this.web.open ? [] : this.offer; // the overlay replaces the cards while it's open
+    // the overlay replaces the cards while it's open, and a run vote comes first
+    this.hud.offer = this.web.open || (this.snap && this.snap.V) ? [] : this.offer;
     const pos = view.localPos || me;
     if (pos) {
       this.app.audio.listener.x = pos.x;
