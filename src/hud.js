@@ -6,6 +6,7 @@ import { NODES } from './data/web.js';
 import { kindLabel } from './game/webfx.js';
 import { gunIconURL, hex, reviveIcon } from './render/sprites.js';
 import { resolveBinds, keyName } from './keybinds.js';
+import { themeAt } from './game/regions.js';
 
 const $ = (root, sel) => root.querySelector(sel);
 // replay a CSS animation: drop the class, force a reflow, put it back
@@ -98,9 +99,15 @@ export class Hud {
     const g = c.getContext('2d');
     g.fillStyle = th.ground;
     g.fillRect(0, 0, c.width, c.height);
+    // each area in its own ground colour; the rest of this map in the theme of where it lies
+    for (const r of world.regions || []) {
+      g.fillStyle = r.theme.ground;
+      g.fillRect(r.x0 * S, r.z0 * S, (r.x1 - r.x0) * S, (r.z1 - r.z0) * S);
+    }
+    const thAt = (x, z) => themeAt(world, x, z);
     for (const d of world.decor) {
       if (d.kind === 'trail') {
-        g.strokeStyle = th.path;
+        g.strokeStyle = thAt(d.points[0][0], d.points[0][1]).path;
         g.lineWidth = d.width * S;
         g.lineCap = 'round';
         g.lineJoin = 'round';
@@ -108,19 +115,19 @@ export class Hud {
         d.points.forEach(([x, z], i) => (i ? g.lineTo(x * S, z * S) : g.moveTo(x * S, z * S)));
         g.stroke();
       } else if (d.kind === 'road' || d.kind === 'floor' || d.kind === 'tiles' || d.kind === 'lot') {
-        g.fillStyle = d.kind === 'floor' ? th.floor : d.kind === 'road' ? '#55585e' : 'rgba(255,255,255,0.15)';
+        g.fillStyle = d.kind === 'floor' ? thAt(d.x + d.w / 2, d.z + d.d / 2).floor : d.kind === 'road' ? '#55585e' : 'rgba(255,255,255,0.15)';
         g.fillRect(d.x * S, d.z * S, d.w * S, d.d * S);
       } else if (d.kind === 'pond') {
-        g.fillStyle = th.water;
+        g.fillStyle = thAt(d.x, d.z).water;
         g.beginPath();
         g.ellipse(d.x * S, d.z * S, d.rx * S, d.rz * S, 0, 0, Math.PI * 2);
         g.fill();
       }
     }
     for (const s of world.solids) {
-      if (s.kind === 'water') g.fillStyle = th.water;
+      if (s.kind === 'water') g.fillStyle = thAt(s.x + s.w / 2, s.z + s.d / 2).water;
       else if (s.kind === 'tree' || s.kind === 'bush') g.fillStyle = 'rgba(40,90,50,0.55)';
-      else if (s.kind === 'building') g.fillStyle = s.roof || th.roof;
+      else if (s.kind === 'building') g.fillStyle = s.roof || thAt(s.x + s.w / 2, s.z + s.d / 2).roof;
       else g.fillStyle = s.low ? 'rgba(60,50,40,0.45)' : 'rgba(50,40,40,0.8)';
       g.fillRect(s.x * S, s.z * S, s.w * S, s.d * S);
     }

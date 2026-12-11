@@ -4,6 +4,7 @@
 // rate and errors. Electron is launched with --stress=host or --stress=guest1..3.
 import { wait, checker, pct, avg } from './harness/util.mjs';
 import { autoAllocate, WEB } from './game/sim.js';
+import { registerBigWorld } from './harness/bigworld.js';
 
 const PORT = 27031;
 const GUEST_CHARS = { guest1: 'doc', guest2: 'sparks', guest3: 'volt' };
@@ -58,7 +59,7 @@ function teamBot(me, P, Z, t) {
   };
 }
 
-export async function runStress(app, role) {
+export async function runStress(app, role, opts = {}) {
   app.smoke = true; // never saves the profile or sends bug reports
   const report = { role, ok: true, errors: [], checks: {} };
   const check = checker(report);
@@ -75,6 +76,8 @@ export async function runStress(app, role) {
   }, 240000);
   const meter = frameMeter();
   try {
+    // every copy needs the big world: guests look the host's map up by id
+    if (opts.bigmap) report.map = registerBigWorld();
     if (role === 'host') await host(app, report, check, meter);
     else await guest(app, role, report, check, meter);
   } catch (e) {
@@ -101,7 +104,8 @@ async function host(app, report, check, meter) {
   await app.hostLobby();
   check('hosting', app.lobby && app.lobby.kind === 'host');
   app.setMode('endless');
-  app.selectMap(5); // Ground Zero, the heaviest map
+  if (report.map) app.lobby.unlocked = report.map;
+  app.selectMap(report.map || 5); // Ground Zero, the heaviest map (or the big test world)
   check('all 3 guests joined', await until(() => app.lobby.players.length === 4, 60000));
   report.joined = app.lobby.players.map((q) => q.name);
   app.lobbyStart();
@@ -223,7 +227,7 @@ async function guest(app, role, report, check, meter) {
   };
   meter.start();
   const t0 = performance.now();
-  check('the host applies the skill this guest picked', await until(() => (s.snap.P.find((q) => q.id === app.myId) || {}).sk === GUEST_CHARS[role], 15000));
+  check('the host applies the skill this guest picked', await until(() => s.snap && (s.snap.P.find((q) => q.id === app.myId) || {}).sk === GUEST_CHARS[role], 15000));
   if (role === 'guest3') {
     // this guest leaves partway through, once the downs and revives are done
     await until(() => performance.now() - t0 > 40000, 45000);

@@ -16,6 +16,7 @@ export function createWorld(mapDef) {
     doors: [],
     spots: { playerSpawn: [], box: [], perk: [], forge: null, boonshop: null, zspawn: [], named: {}, loot: [] },
     theme: mapDef.theme,
+    regions: mapDef.regions || [], // per-area looks: [{ x0, z0, x1, z1, theme }], see regions.js
   };
   const rng = mulberry32(mapDef.id * 7919 + 13);
   const ctx = makeCtx(world, rng);

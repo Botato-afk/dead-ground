@@ -46,6 +46,15 @@ const stubHarness = {
     platform: 'node',
     logLevel: 'warning',
   });
+  // ...and with the engine harness's extras (big test world, theme regions) for test/bigmaptest.mjs
+  esbuild.buildSync({
+    entryPoints: ['src/harness/testkit.js'],
+    bundle: true,
+    outfile: 'dist/testkit.mjs',
+    format: 'esm',
+    platform: 'node',
+    logLevel: 'warning',
+  });
 
   // Rounded fonts (Fredoka for headings, Nunito for body text), bundled locally.
   const fontDir = path.join('dist', 'fonts');
