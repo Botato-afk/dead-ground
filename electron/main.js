@@ -7,7 +7,7 @@ const relay = require('./relay');
 // Developer flags. Release builds (npm run dist → build.js --release) leave the harness code that
 // serves them (smoke, perf, trailer/finale, stress, crashtest) out of the bundle, so an installed
 // game given one of them would open a hidden window and wait forever for a harness that isn't there.
-const HARNESS_FLAGS = ['--smoke', '--perf', '--finale', '--trailer', '--stress', '--crashtest', '--vector', '--playtest'];
+const HARNESS_FLAGS = ['--smoke', '--perf', '--finale', '--trailer', '--stress', '--crashtest', '--vector', '--playtest', '--bigmap'];
 
 // Returns the command-line arguments this run should obey.
 // args: process.argv (flags may carry values, e.g. --stress=host, --crashtest=live)
@@ -149,7 +149,7 @@ ipcMain.handle('app:fullscreen', (_e, on) => {
   win.setFullScreen(next);
   return next;
 });
-ipcMain.handle('app:args', () => ({ smoke: isSmoke && !isPerf && !isTrailer && !stressRole && !crashTest, perf: isPerf, trailer: isTrailer, finale: isFinale, stress: stressRole, crashtest: crashTest, vector: argv.includes('--vector'), dev: isDev, playtest }));
+ipcMain.handle('app:args', () => ({ smoke: isSmoke && !isPerf && !isTrailer && !stressRole && !crashTest, perf: isPerf, trailer: isTrailer, finale: isFinale, stress: stressRole, crashtest: crashTest, vector: argv.includes('--vector'), bigmap: argv.includes('--bigmap'), dev: isDev, playtest }));
 
 // Smoke test: the renderer reports when it wants screenshots taken.
 ipcMain.handle('smoke:shot', async (_e, name) => {

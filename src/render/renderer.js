@@ -6,7 +6,9 @@ import { CONTAINERS } from '../data/loot.js';
 import { NODES } from '../data/web.js';
 import { ZTYPES, WIDS } from '../game/sim.js';
 import { rayGrid } from '../game/physics.js';
-import { paintGround, PX } from './groundpaint.js';
+import { outOfReach } from '../game/netsnap.js';
+import { Ground, PX, TILE } from './groundpaint.js';
+import { allThemes, themeAt, themePick, themeWeights } from '../game/regions.js';
 import * as S from './sprites.js';
 
 const BASE_U = 42; // css pixels per world unit at zoom 1
@@ -15,7 +17,11 @@ const K = 0.55; // height -> screen offset factor
 // 0.945 x the weapon's len (+0.1) along the aim
 const MUZZLE_H = 0.64 / K, GUN_TIP = 0.945;
 const MAX_PARTICLES = 1800;
-const TILE = 512; // ground texture is split into tiles this many px square
+// ground tiles kept painted at most (1 MB each); a full-screen view zoomed out needs about 30
+const MAX_TILES = 72;
+const TILE_PREPAINT = 1; // ground tiles painted ahead of the view per frame
+// ambient weather particles per second over a full screen, by a theme's `particles`
+const AMBIENT_RATE = { rain: 180, snow: 70, embers: 22, dust: 14, leaves: 6 };
 // Render resolution budget (device pixels). High-DPI laptop screens otherwise push
 // 4M+ pixels per frame through the 2D canvas.
 const MAX_PIXELS = 1920 * 1080;
@@ -210,20 +216,27 @@ export class Renderer {
     this.world = world;
     this.map = map;
     this.theme = world.theme;
-    this.makeGroundTiles(paintGround(world, this.theme));
+    this.themes = allThemes(world);
+    this.ground = new Ground(world);
+    this.dropGroundTiles();
     this.sprites.clear();
     this.rows = Array.from({ length: world.H + 1 }, () => []);
+    this.maxSolidD = 0;
     for (const s of world.solids) {
       if (s.kind === 'water') continue;
       s.seed = s.x * 7.13 + s.z * 3.71;
+      // its area's look; scattered props mix across a border, buildings take the main one
+      const cx = s.x + s.w / 2, cz = s.z + s.d / 2;
+      s.th = SHARED.has(s.kind) ? themePick(world, cx, cz) : themeAt(world, cx, cz);
       if (SHARED.has(s.kind)) {
         // a dozen shape variants per size, so neighbours rarely match and sprites are shared
         const v = Math.floor(Math.abs(s.seed * 3.3)) % 12;
         s.seed = v * 1.37 + 0.5;
         if (s.s) s.s = Math.round(s.s * 10) / 10;
-        s.shareKey = `${s.kind}|${s.s || 1}|${s.variant || ''}|${v}|${s.w}|${s.d}|${s.h}`;
+        s.shareKey = `${s.kind}|${s.s || 1}|${s.variant || ''}|${v}|${s.w}|${s.d}|${s.h}|${this.themes.indexOf(s.th)}`;
       }
       this.rows[Math.min(world.H, Math.floor(s.z + s.d - 0.01))].push(s);
+      this.maxSolidD = Math.max(this.maxSolidD, s.d);
     }
     // static decorations & interactables
     this.statics = [];
@@ -292,23 +305,41 @@ export class Renderer {
     if (this.texts.length > 80) this.texts.shift();
   }
 
-  // The ground is kept as small tiles so only the visible ones are drawn and no single
-  // map-sized texture has to be uploaded. They never change after this (see splat).
-  makeGroundTiles(ground) {
-    this.tiles = [];
-    this.tilesX = Math.ceil(ground.width / TILE);
-    this.tilesY = Math.ceil(ground.height / TILE);
-    for (let ty = 0; ty < this.tilesY; ty++) {
-      for (let tx = 0; tx < this.tilesX; tx++) {
-        const t = document.createElement('canvas');
-        t.width = Math.min(TILE, ground.width - tx * TILE);
-        t.height = Math.min(TILE, ground.height - ty * TILE);
-        const g = t.getContext('2d');
-        g.drawImage(ground, -tx * TILE, -ty * TILE);
-        this.tiles.push({ canvas: t, tx, ty });
+  // The ground is drawn from TILE-px tiles painted on demand (see groundpaint.js): the ones in
+  // view now, plus a ring around the view a tile or two per frame so walking rarely waits on one.
+  // Past MAX_TILES the least recently seen are dropped, so memory doesn't grow with the map.
+  // A tile never changes once painted (see splat).
+  dropGroundTiles() {
+    for (const t of (this.tiles || new Map()).values()) t.canvas.width = t.canvas.height = 0;
+    this.tiles = new Map();
+    this.tilesX = this.ground.tilesX;
+    this.tilesY = this.ground.tilesY;
+  }
+
+  groundTile(tx, ty) {
+    const k = ty * this.tilesX + tx;
+    let t = this.tiles.get(k);
+    if (!t) this.tiles.set(k, (t = { canvas: this.ground.paintTile(tx, ty), k }));
+    t.used = this.frameNo;
+    return t;
+  }
+
+  // paint a few tiles just outside the view, then evict the stalest past the cap
+  tendGroundTiles(tx0, ty0, tx1, ty1) {
+    let budget = TILE_PREPAINT;
+    for (let ty = Math.max(0, ty0 - 1); ty <= Math.min(this.tilesY - 1, ty1 + 1) && budget > 0; ty++) {
+      for (let tx = Math.max(0, tx0 - 1); tx <= Math.min(this.tilesX - 1, tx1 + 1) && budget > 0; tx++) {
+        if (this.tiles.has(ty * this.tilesX + tx)) continue;
+        this.groundTile(tx, ty).used = this.frameNo - 1;
+        budget--;
       }
     }
-    ground.width = ground.height = 0;
+    if (this.tiles.size <= MAX_TILES) return;
+    const old = [...this.tiles.values()].filter((t) => t.used < this.frameNo).sort((a, b) => a.used - b.used);
+    for (const t of old.slice(0, this.tiles.size - MAX_TILES)) {
+      t.canvas.width = t.canvas.height = 0;
+      this.tiles.delete(t.k);
+    }
   }
 
   // Blood, scorch and slime marks are short-lived decals drawn from a few cached sprites and
@@ -484,6 +515,8 @@ export class Renderer {
     for (const [id, o] of this.zombies) {
       if (!seen.has(id)) {
         this.zombies.delete(id);
+        // a guest's snapshot leaves out zombies far from every player: that one walked off, it didn't die
+        if (outOfReach(snap, o.x, o.z)) continue;
         // eggs burst and decoys vanish: no corpse
         if (o.def.egg || o.def.clone) continue;
         o.deathT = 0;
@@ -540,7 +573,7 @@ export class Renderer {
   // ---------------------------------------------------------------- drawing
   draw(snap, view) {
     const c = this.ctx, u = this.u, cw = this.canvas.width, ch = this.canvas.height;
-    const th = this.theme;
+    const th = themeAt(this.world, this.cam.x, this.cam.z);
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.fillStyle = S.shade(th.ground, -0.35);
     c.fillRect(0, 0, cw, ch);
@@ -551,15 +584,18 @@ export class Renderer {
     if (sx1 > sx0 && sz1 > sz0) {
       c.imageSmoothingEnabled = true;
       const T = TILE / PX; // world units per tile
-      for (let ty = Math.floor(sz0 / T); ty <= Math.min(this.tilesY - 1, Math.floor(sz1 / T)); ty++) {
-        for (let tx = Math.floor(sx0 / T); tx <= Math.min(this.tilesX - 1, Math.floor(sx1 / T)); tx++) {
-          const t = this.tiles[ty * this.tilesX + tx];
+      const tx0 = Math.floor(sx0 / T), tx1 = Math.min(this.tilesX - 1, Math.floor(sx1 / T));
+      const ty0 = Math.floor(sz0 / T), ty1 = Math.min(this.tilesY - 1, Math.floor(sz1 / T));
+      for (let ty = ty0; ty <= ty1; ty++) {
+        for (let tx = tx0; tx <= tx1; tx++) {
+          const t = this.groundTile(tx, ty);
           // snap tile edges to whole pixels so neighbouring tiles meet without seams
           const X0 = Math.floor(this.sx(tx * T)), Y0 = Math.floor(this.sy(ty * T));
           const X1 = Math.floor(this.sx(tx * T + t.canvas.width / PX)), Y1 = Math.floor(this.sy(ty * T + t.canvas.height / PX));
           c.drawImage(t.canvas, X0, Y0, X1 - X0, Y1 - Y0);
         }
       }
+      this.tendGroundTiles(tx0, ty0, tx1, ty1);
     }
     this.spriteBudget = SPRITE_BUILDS_PER_FRAME;
     if (u !== this.spriteU) {
@@ -572,9 +608,9 @@ export class Renderer {
     const list = [];
     const zMin = Math.floor(wz0) - 1, zMax = Math.ceil(wz0 + wh) + 6;
     const xMin = wx0 - 3, xMax = wx0 + ww + 3;
-    // solids are bucketed by their bottom row, so scan every row below the view too:
-    // a long vertical wall whose bottom end is off screen still has to be drawn
-    for (let z = Math.max(0, zMin); z <= this.world.H; z++) {
+    // solids are bucketed by their bottom row, so scan rows below the view too (as far as the
+    // deepest solid reaches): a long vertical wall whose bottom end is off screen is still drawn
+    for (let z = Math.max(0, zMin), zEnd = Math.min(this.world.H, zMax + Math.ceil(this.maxSolidD)); z <= zEnd; z++) {
       for (const s of this.rows[z]) if (s.z <= zMax && s.x + s.w >= xMin && s.x <= xMax) list.push([s.z + s.d, 0, s]);
     }
     const inView = (x, z) => x > xMin && x < xMax && z > zMin && z < zMax;
@@ -821,7 +857,7 @@ export class Renderer {
   }
 
   drawSolid(s, X = this.sx(s.x), Y = this.sy(s.z)) {
-    const c = this.ctx, u = this.u, th = this.theme;
+    const c = this.ctx, u = this.u, th = s.th || this.theme;
     const Wp = s.w * u, Dp = s.d * u, Hp = s.h * K * u;
     const t = this.time;
     switch (s.kind) {
@@ -1104,7 +1140,7 @@ export class Renderer {
   }
 
   drawCottage(s, X, Y, Wp, Dp, Hp) {
-    const c = this.ctx, u = this.u, th = this.theme;
+    const c = this.ctx, u = this.u, th = s.th || this.theme;
     const wall = s.color || th.wall;
     const roof = s.roof || th.roof;
     c.save();
@@ -2072,8 +2108,14 @@ export class Renderer {
     this.flashes.push({ x, z, r, col, a, life: 0.0001, max: 0.0001, static: true });
   }
 
+  // how strongly lights glow at (x, z): brighter in a dark area's gloom, blended across borders
+  glowStrength(x, z) {
+    let k = 0;
+    for (const [th, w] of themeWeights(this.world, x, z)) k += w * (th.dark > 0 ? 0.55 : 0.3);
+    return k;
+  }
+
   drawLighting(snap, view) {
-    const th = this.theme;
     const c = this.ctx, u = this.u;
     const lights = [];
     for (const p of this.players.values()) if (p.p.s !== 2) lights.push([p.x, p.z, p.p.id === view.localId ? 7.5 : 5, '#ffe8c0', 0.25]);
@@ -2092,7 +2134,7 @@ export class Renderer {
     for (const [x, z, r, col, a] of vis) {
       if (a <= 0.26 && col === '#ffe8c0') continue;
       const X = this.sx(x), Y = this.sy(z) - u * 0.5, R = r * u * 0.6;
-      c.globalAlpha = Math.min(1, a * (th.dark > 0 ? 0.55 : 0.3));
+      c.globalAlpha = Math.min(1, a * this.glowStrength(x, z));
       c.drawImage(this.glowSprite(col), X - R, Y - R, R * 2, R * 2);
     }
     c.globalAlpha = 1;
@@ -2500,15 +2542,27 @@ export class Renderer {
     }
   }
 
+  // Weather follows the areas in view: candidates are rolled at the busiest rate on screen and
+  // each keeps the weather of the spot it lands on (at that weather's own rate), so rain stops at
+  // the edge of a rainy area, thinning out across the blend.
   ambient(dt) {
-    const kind = this.theme.particles;
+    const world = this.world;
     const cw = this.canvas.width / this.u, ch = this.canvas.height / this.u;
-    const rate = ({ rain: 180, snow: 70, embers: 22, dust: 14, leaves: 6 }[kind] || 0) * this.quality;
-    let n = rate * dt;
+    const multi = world.regions && world.regions.length > 0;
+    let top = AMBIENT_RATE[this.theme.particles] || 0;
+    if (multi) {
+      top = 0;
+      for (const fx of [-0.55, 0, 0.55]) for (const fz of [-0.6, 0, 0.6]) {
+        for (const [th] of themeWeights(world, this.cam.x + fx * cw, this.cam.z + fz * ch)) top = Math.max(top, AMBIENT_RATE[th.particles] || 0);
+      }
+    }
+    let n = top * this.quality * dt;
     while (n > 0) {
       if (n < 1 && Math.random() > n) break;
       n--;
       const x = this.cam.x + (Math.random() - 0.5) * cw * 1.1, z = this.cam.z + (Math.random() - 0.5) * ch * 1.2;
+      const kind = multi ? themePick(world, x, z, Math.random()).particles : this.theme.particles;
+      if (multi && Math.random() * top >= (AMBIENT_RATE[kind] || 0)) continue;
       if (kind === 'rain') this.emit(x, z, 6, 0.6, 0.3, -24, '#b8c8e8', 0.3, 0.05, { shape: 'streak' });
       else if (kind === 'snow') this.emit(x, z, 5 + Math.random() * 3, 0.5 + Math.random() * 0.6, 0.2, -1.2, '#ffffff', 4, 0.07);
       else if (kind === 'embers') this.emit(x, z, 0.2, (Math.random() - 0.5) * 0.5, -0.2, 0.7 + Math.random(), Math.random() < 0.5 ? '#ff7a3a' : '#ffb04a', 3.5, 0.05, { glow: true });

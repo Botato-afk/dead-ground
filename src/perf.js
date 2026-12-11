@@ -2,6 +2,7 @@
 // Plays the heaviest maps with a large horde and a minigun and reports frame times.
 import { wait, shot, nearestZombie, pct, avg } from './harness/util.mjs';
 import { autoAllocate } from './game/sim.js';
+import { registerBigWorld, BIG_ID } from './harness/bigworld.js';
 
 const SECONDS = 8; // measured per scene
 
@@ -13,6 +14,10 @@ const SCENES = [
   { map: 2, name: 'Downtown grenade spam', zoom: 1, grenades: true },
   { map: 3, name: 'Fort Ironside', zoom: 1 },
   { map: 5, name: 'Ground Zero', zoom: 1 },
+  // the harness's 230 x 240 m world of four areas (see harness/bigworld.js)
+  { map: BIG_ID, name: 'Big world (230 m, 4 areas)', zoom: 1 },
+  // the camera sweeps across two area borders at 12 m/s: ground tiles paint on the fly, themes blend
+  { map: BIG_ID, name: 'Big world sweep across borders, zoomed out', zoom: 0.65, sweep: [[40, 40], [12, 12]] },
 ];
 
 export async function runPerf(app, opts = {}) {
@@ -20,9 +25,10 @@ export async function runPerf(app, opts = {}) {
   const report = { ok: true, scenes: [] };
   try {
     app.profile.unlocked = 5;
+    registerBigWorld();
     for (const sc of SCENES) {
       app.openLobby('solo');
-      app.lobby.unlocked = 5;
+      app.lobby.unlocked = BIG_ID;
       app.lobby.mapId = sc.map;
       app.lobby.mode = 'endless';
       const l0 = performance.now();
@@ -49,6 +55,10 @@ export async function runPerf(app, opts = {}) {
         w.reserve = 999;
         const t = (performance.now() - t0) / 1000;
         const acts = {};
+        if (sc.sweep) {
+          const [[x, z], [vx, vz]] = sc.sweep;
+          [p.x, p.z] = [x + vx * t, z + vz * t];
+        }
         if (sc.grenades) {
           p.grenades = 3;
           if (t - (p.lastNade || 0) > 0.4) {
@@ -93,6 +103,8 @@ export async function runPerf(app, opts = {}) {
         avgCpuMs: +avg(work).toFixed(1),
         p99CpuMs: +pct(work, 0.99).toFixed(1),
         zombies: g.zombies.length,
+        // ground tiles painted this scene, their average and worst paint time, and how many are kept
+        tiles: `${r.ground.painted} painted, avg ${(r.ground.paintMs / Math.max(1, r.ground.painted)).toFixed(1)} ms, worst ${r.ground.paintMax.toFixed(1)} ms, ${r.tiles.size} kept of ${r.tilesX * r.tilesY}`,
         quality: r.quality,
         canvas: `${r.canvas.width}x${r.canvas.height}`,
       });

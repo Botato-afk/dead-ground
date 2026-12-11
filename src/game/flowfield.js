@@ -1,4 +1,6 @@
 // Dijkstra flow field toward all living players. Zombies descend the distance field.
+// The search can stop at a path-cost `range` from the players, so a rebuild costs about the
+// same on any map size; beyond it the field is Infinity and dirAt() has no direction to give.
 // Player-built structures are passable at a high cost so zombies path *to* them
 // (and smash through) only when there is no better route.
 const DIRS = [
@@ -64,19 +66,21 @@ export class FlowField {
   }
 
   // the whole field at once
-  compute(sources, sgrid) {
-    this.begin(sources, sgrid);
+  compute(sources, sgrid, range = Infinity) {
+    this.begin(sources, sgrid, range);
     this.run(Infinity);
   }
 
   // Start building a new field. run() advances it a slice at a time, so a rebuild is spread over
   // a few game ticks instead of stalling one; zombies keep following the last finished field.
-  begin(sources, sgrid) {
+  // Cells further than `range` (in path cost) from every source stay at Infinity.
+  begin(sources, sgrid, range = Infinity) {
     const { W, H } = this.world;
     const next = this.next;
     next.fill(Infinity);
     this.size = 0;
     this.sgrid = sgrid;
+    this.range = range;
     for (const s of sources) {
       const cx = Math.floor(s.x), cz = Math.floor(s.z);
       if (cx < 0 || cz < 0 || cx >= W || cz >= H) continue;
@@ -91,7 +95,7 @@ export class FlowField {
   run(budget) {
     if (!this.busy) return true;
     const { W, H, grid } = this.world;
-    const dist = this.next, sgrid = this.sgrid;
+    const dist = this.next, sgrid = this.sgrid, range = this.range;
     const cap = this.heapIdx.length - 8;
     while (this.size > 0 && budget-- > 0) {
       const i = this.pop();
@@ -109,7 +113,7 @@ export class FlowField {
         if (k >= 4 && (grid[cz * W + nx] !== 0 || grid[nz * W + cx] !== 0 || sgrid[cz * W + nx] !== 0 || sgrid[nz * W + cx] !== 0)) continue;
         const narrow = (grid[ni - 1] !== 0 && grid[ni + 1] !== 0) || (grid[ni - W] !== 0 && grid[ni + W] !== 0);
         const nd = d + DC[k] + (sgrid[ni] !== 0 ? STRUCT_COST : 0) + (narrow ? NARROW_COST : 0);
-        if (nd < dist[ni]) {
+        if (nd < dist[ni] && nd <= range) {
           dist[ni] = nd;
           if (this.size < cap) this.push(ni, nd);
         }

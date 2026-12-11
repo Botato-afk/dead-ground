@@ -1,6 +1,7 @@
 // Automated smoke test, only runs when Electron is launched with --smoke.
 // Plays every map briefly with a bot, takes screenshots, and exercises networking.
-import { Game, autoAllocate, WEB } from './game/sim.js';
+import { Game, autoAllocate, WEB, cullSnapshot } from './game/sim.js';
+import { registerBigWorld, BIG_ID } from './harness/bigworld.js';
 import { MAPS } from './data/maps.js';
 import { Net, PROTOCOL } from './net.js';
 import { resolveBinds } from './keybinds.js';
@@ -449,6 +450,41 @@ export async function runSmoke(app) {
       }
     }
 
+    // ---------------- the harness's big test world: four areas, each with its own look
+    {
+      registerBigWorld();
+      app.openLobby('solo');
+      app.lobby.unlocked = BIG_ID;
+      app.lobby.mapId = BIG_ID;
+      app.lobby.mode = 'endless';
+      app.lobbyStart();
+      await wait(300);
+      app.closeIntro();
+      const s = app.session, g = s.game, r = s.renderer, p = g.players[0];
+      s.input.sample = () => {
+        p.hp = p.maxHp;
+        p.invuln = 9;
+        return { mx: 0, mz: 0, ax: p.x + 3, az: p.z, fire: false, use: false, acts: {} };
+      };
+      const [farm, snow] = g.world.regions;
+      // on the farm / snow border: green and snowy ground fade into each other, trees mix
+      Object.assign(p, { x: farm.x1 + 0.5, z: 60.5 });
+      await wait(1200);
+      await shot('bigworld-border');
+      check('bigworld-props-take-their-area-look', g.world.solids.some((q) => q.kind === 'tree' && q.th === farm.theme) && g.world.solids.some((q) => q.kind === 'tree' && q.th === snow.theme));
+      // corner to corner: tiles are painted near the camera and the far ones dropped
+      for (let k = 0; k <= 12; k++) {
+        p.x = 8 + (k * (g.world.W - 16)) / 12;
+        p.z = 8 + (k * (g.world.H - 16)) / 12;
+        await wait(120);
+      }
+      await wait(400);
+      check('bigworld-ground-tiles-capped', r.tiles.size <= 72 && r.ground.painted > r.tiles.size, `${r.ground.painted} painted, ${r.tiles.size} kept of ${r.tilesX * r.tilesY}`);
+      await shot('bigworld-far-corner');
+      app.endSession();
+      MAPS.splice(MAPS.findIndex((m) => m.id === BIG_ID), 1); // the rest of the smoke test sees the five maps
+    }
+
     app.setSetting('keys', {});
 
     // ---------------- host networking over a real socket
@@ -558,7 +594,8 @@ export async function runSmoke(app) {
         hostGame.update(1 / 60);
         t += 1 / 60;
       }
-      const s = hostGame.snapshot();
+      // what a real host sends: culled to what's near the players (see netsnap.js)
+      const s = cullSnapshot(hostGame.snapshot());
       s.E = hostGame.drainEvents();
       cs.onNet({ t: 'h', d: { t: 'snap', s } });
     }, 50);

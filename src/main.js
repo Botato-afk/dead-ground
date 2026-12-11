@@ -95,7 +95,7 @@ class App {
       if (args.perf) runPerf(this, { vector: args.vector });
       if (args.crashtest) runCrashTest(this, args.crashtest === 'live');
       if (args.playtest) runPlaytest(this, args.playtest);
-      if (args.stress) runStress(this, args.stress);
+      if (args.stress) runStress(this, args.stress, { bigmap: args.bigmap });
       else if (args.finale) recordFinale(this);
       else if (args.trailer) runTrailer(this);
     }

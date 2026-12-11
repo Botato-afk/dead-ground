@@ -1,7 +1,7 @@
 // Co-op stress test: what a team of 4 runs into. Downs, revives (alone and together), bleed-outs,
 // respawns, team wipes, players leaving at awkward moments, every ability at once, bosses, the
 // shared machines, bad network input, and the cost of a 4-player tick and its snapshot.
-import { MAPS, mulberry32 } from '../dist/sim.mjs';
+import { MAPS, mulberry32, cullSnapshot } from '../dist/sim.mjs';
 import { DT, CHARS, checker, done, makeGame, idle, tick, nearestZombie, pct, avg } from './helpers.mjs';
 
 // seeded so the bots make the same choices every run
@@ -371,7 +371,7 @@ for (const m of MAPS) {
   g.waveState = 'break';
   g.waveT = 0;
   step(g, Math.ceil(30 / DT), bot, true); // let the round fill up
-  const ticks = [], sizes = [], ser = [];
+  const ticks = [], sizes = [], ser = [], fulls = [];
   for (let s = 0; s < 60 * 60 && !g.result; s++) {
     for (const p of g.players) {
       if (p.state === 'alive') p.hp = p.maxHp;
@@ -386,14 +386,16 @@ for (const m of MAPS) {
     if (s % 3 === 0) {
       // the host sends a snapshot (with the events since the last one) about 20 times a second
       const t1 = performance.now();
-      const msg = JSON.stringify({ t: 'snap', s: { ...g.snapshot(), E: ev } });
+      const snap = g.snapshot();
+      const msg = JSON.stringify({ t: 'snap', s: { ...cullSnapshot(snap), E: ev } });
       ser.push(performance.now() - t1);
       sizes.push(msg.length);
+      fulls.push(JSON.stringify(snap).length);
     }
   }
   const kbps = (avg(sizes) * 20) / 1024;
   check('4-player tick stays cheap (round 14, Ground Zero)', pct(ticks, 0.99) < 6, `avg ${avg(ticks).toFixed(2)} ms, p99 ${pct(ticks, 0.99).toFixed(2)} ms, ${g.zombies.length} zombies`);
-  check('snapshots stay small enough to send 20×/s to 3 guests', pct(sizes, 0.99) < 24 * 1024, `avg ${(avg(sizes) / 1024).toFixed(1)} KB, p99 ${(pct(sizes, 0.99) / 1024).toFixed(1)} KB, ~${kbps.toFixed(0)} KB/s per guest, serialize p99 ${pct(ser, 0.99).toFixed(2)} ms`);
+  check('snapshots stay small enough to send 20×/s to 3 guests', pct(sizes, 0.99) < 24 * 1024, `avg ${(avg(sizes) / 1024).toFixed(1)} KB, p99 ${(pct(sizes, 0.99) / 1024).toFixed(1)} KB, ~${kbps.toFixed(0)} KB/s per guest, serialize p99 ${pct(ser, 0.99).toFixed(2)} ms, unculled p99 ${(pct(fulls, 0.99) / 1024).toFixed(1)} KB`);
 }
 
 done();

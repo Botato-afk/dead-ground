@@ -10,6 +10,7 @@ import { Input } from './input.js';
 import { resolveBinds } from './keybinds.js';
 import { renderQuality } from './gfx.js';
 import { heldFromWire, modsFor } from './data/web.js';
+import { cullSnapshot, expandSnapshot } from './game/netsnap.js';
 import { quickPickOffer } from './game/webfx.js';
 import { WebView } from './ui/webview.js';
 
@@ -227,7 +228,7 @@ export class Session {
     if (this.role === 'host' && msg.t === 'c' && msg.d && msg.d.t === 'in') {
       this.game.setInput(msg.from, msg.d);
     } else if (this.role === 'client' && msg.t === 'h' && msg.d && msg.d.t === 'snap') {
-      const s = msg.d.s;
+      const s = expandSnapshot(msg.d.s);
       this.prevSnap = this.snap;
       this.snapAt = performance.now();
       this.snap = s;
@@ -285,7 +286,8 @@ export class Session {
         this.netEvents.push(...events);
         if (now - this.lastSnapSend >= SNAP_INTERVAL) {
           this.lastSnapSend = now;
-          this.net.toClients({ t: 'snap', s: { ...snap, E: this.netEvents } });
+          // guests get only what is near some player (see netsnap.js)
+          this.net.toClients({ t: 'snap', s: { ...cullSnapshot(snap), E: this.netEvents } });
           this.netEvents = [];
         }
       }

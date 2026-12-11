@@ -18,6 +18,7 @@ export { AREAS } from '../data/areas.js';
 export * as WEB from '../data/web.js';
 export { SKILLS, SKILL_IDS } from '../data/skills.js';
 export { quickPickOffer, laneOf, botPick, autoAllocate } from './webfx.js'; // level-up cards (client and bots)
+export { cullSnapshot, expandSnapshot, outOfReach, CULL_R } from './netsnap.js'; // what guests are sent
 export const ZTYPES = Object.keys(ZOMBIES);
 export const WIDS = Object.keys(WEAPONS);
 const PLAYER_R = 0.4;
@@ -34,6 +35,12 @@ const BLEED_TIME = 45; // seconds a downed player can wait for a revive
 // the first player spawn instead of crashing a run.
 const STRICT_SLOTS = typeof __HARNESS__ === 'undefined' || __HARNESS__;
 const FIELD_SLICE = 3000; // path-field cells expanded per tick (a full rebuild takes a few ticks)
+// How far (in path cost, about metres) the zombies' path field reaches from the living players.
+// A rebuild then touches about as many cells as a whole 128 m map did, whatever the map size.
+// Zombies beyond it walk straight at their target; spawns are within 42. One left outside it for
+// LOST_TIME seconds (players outran it, as they can) climbs back out of the ground near them.
+export const FIELD_RANGE = 56;
+const LOST_TIME = 4;
 // upgrade machine: price of the nth purchase (per player) is SHOP_COST + n * SHOP_STEP
 const SHOP_COST = 1500, SHOP_STEP = 1000;
 const NO_ARMOR = new Set(['explosive', 'gunblast', 'ability', 'chain']);
@@ -585,7 +592,7 @@ export class Game {
     if (this.fieldT <= 0 && !this.field.busy) {
       this.fieldT = 0.25;
       const src = this.players.filter((p) => p.state === 'alive');
-      if (src.length) this.field.begin(src, this.sgrid);
+      if (src.length) this.field.begin(src, this.sgrid, FIELD_RANGE);
     }
     this.field.run(this.field.ready ? FIELD_SLICE : Infinity);
     this.updateWaves(dt);
@@ -2787,6 +2794,21 @@ export class Game {
     return true;
   }
 
+  // A zombie left far behind climbs back out of the ground at a spawn point near the players,
+  // keeping its health and everything else. False if there's no spawn point to use yet.
+  regroup(z) {
+    const sp = z.boss || z.mini ? this.pickSpawnPoint(14, 42) : this.pickSpawnPoint();
+    z.lostT = 0;
+    if (!sp) return false;
+    z.x = sp.x;
+    z.z = sp.z;
+    z.state = 'rise';
+    z.t = z.boss || z.mini ? 2.4 : 1.4;
+    z.target = null;
+    this.emit({ k: 'spawn', x: sp.x, z: sp.z, big: z.boss || z.mini ? 1 : 0 });
+    return true;
+  }
+
   spawnBossNear(type) {
     const sp = this.pickSpawnPoint(14, 60) || this.world.spots.zspawn[0];
     return this.spawnZombie(type, sp.x, sp.z);
@@ -2918,6 +2940,12 @@ export class Game {
           continue;
         }
       }
+      // left outside the path field: rather than wall itself in on the way back (the field is
+      // what steers round buildings), it regroups near the players after a few seconds
+      if (this.field.ready && this.field.distAt(z.x, z.z) === Infinity) {
+        z.lostT = (z.lostT || 0) + dt;
+        if (z.lostT > LOST_TIME && this.regroup(z)) continue;
+      } else z.lostT = 0;
       // target selection
       z.targetT -= dt;
       if (z.targetT <= 0 || !z.target || z.target.state !== 'alive') {
