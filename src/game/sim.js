@@ -225,7 +225,7 @@ export class Game {
     this.result = null;
     this.stepsDone = 0;
     this.totalKills = 0;
-    this.forgeJob = null; // gun in the forge: { pid, w, t } (t counts down; 0 = ready to collect)
+    this.forgeJob = null; // gun in a forge: { pid, w, t, at } (t counts down; 0 = ready to collect; at: which forge)
     this.box = { spot: 0, state: 'idle', t: 0, user: -1, wid: '', rarity: 0, uses: 0, movesAt: this.rng.int(...BOX_MOVES) };
     if (this.world.spots.box.length) this.box.spot = this.rng.int(0, this.world.spots.box.length - 1);
     players.forEach((pp, i) => this.addPlayer(pp, i));
@@ -2343,11 +2343,13 @@ export class Game {
       };
     }
     // forge
-    const fs = this.world.spots.forge;
-    if (fs && near(fs.x, fs.z, 2.3)) {
+    const fs = this.world.spots.forges.find((s) => near(s.x, s.z, 2.3));
+    if (fs) {
       const job = this.forgeJob;
       if (job && !this.playerById(job.pid)) this.forgeJob = null; // owner left the game
       else if (job && job.pid !== p.id) return { text: 'Weapon Forge is busy' };
+      // one gun in the forges at a time (the economy gets rethought later): it waits where it went in
+      else if (job && job.at && job.at !== fs) return { text: 'Your gun is in the other Weapon Forge' };
       else if (job && job.t > 0) return { text: `Forging ${this.wstat(p, job.w).name}... ${Math.ceil(job.t)}s` };
       else if (job) {
         const free = p.weapons.indexOf(null);
@@ -2382,14 +2384,14 @@ export class Game {
           cw.forged = (cw.forged || 0) + 1;
           cw.fkills = 0;
           this.refill(p, cw);
-          this.forgeJob = { pid: p.id, w: cw, t: FORGE.time };
+          this.forgeJob = { pid: p.id, w: cw, t: FORGE.time, at: fs };
           this.emit({ k: 'sfx', s: 'forgestart', x: fs.x, z: fs.z });
         },
       };
     }
     // upgrade machine: buy one skill-web point (Bargains come later)
-    const shop = this.world.spots.boonshop;
-    if (shop && near(shop.x, shop.z, 2.1)) {
+    const shop = this.world.spots.shops.find((s) => near(s.x, s.z, 2.1));
+    if (shop) {
       const cost = SHOP_COST + SHOP_STEP * p.shopBuys;
       return {
         cost,
@@ -2668,7 +2670,7 @@ export class Game {
     job.t -= dt;
     if (job.t > 0) return;
     job.t = 0;
-    const fs = this.world.spots.forge;
+    const fs = job.at || this.world.spots.forge;
     this.emit({ k: 'sfx', s: 'forge', x: fs.x, z: fs.z });
     this.emit({ k: 'note', p: job.pid, s: 'Your gun is ready at the Weapon Forge' });
   }
@@ -2898,7 +2900,9 @@ export class Game {
   spawnRegular() {
     const sp = this.pickSpawnPoint();
     if (!sp) return false;
-    const pool = this.map.zombies.filter((e) => e.minThreat <= this.threat);
+    // each area has its own pool (the snow's leapers, the lab's phantoms); a map without areas, its own
+    const area = this.world.areas.length ? areaAt(this.world, sp.x, sp.z) : null;
+    const pool = ((area && area.zombies) || this.map.zombies).filter((e) => e.minThreat <= this.threat);
     const e = this.rng.weighted(pool, (x) => x.weight + (x.type !== 'walker' ? Math.min(4, this.threat * 0.25) : 0));
     // hunt steps: the quarry turns up a lot more while it is being hunted
     const hunt = this.step && this.step.type === 'hunt' && !this.ss.waiting && this.rng() < 0.35;
@@ -4172,7 +4176,7 @@ export class Game {
       o.zone = [ss.zone.x, ss.zone.z, ss.zone.r];
     } else if (step.type === 'hunt' && step.goto && !this.players.some((p) => p.state === 'alive' && (areaAt(this.world, p.x, p.z) || {}).key === step.area)) {
       // a run's hunt counts kills in its area only: send the team there first
-      o.prog = ss.got + ' / ' + ss.need + ' — go to the ' + areaName(this, step.area);
+      o.prog = ss.got + ' / ' + ss.need + ' — go to ' + areaName(this, step.area);
       o.mk.push([step.goto.x, step.goto.z, 1]);
     } else if (step.type === 'hunt') {
       o.prog = ss.got + ' / ' + ss.need + ' ' + ZOMBIES[step.zombie].name + 's';

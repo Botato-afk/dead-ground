@@ -117,7 +117,7 @@ function bossTemplate(g, a, zombie, finale) {
   if (!spot) return null;
   return finale
     ? { id: 'finale', type: 'boss', zombie, spot, afterCalm: true, card: 'Finale: kill {boss}', text: '{boss} is waiting at {place}. Kill it, and the way out opens.' }
-    : { id: 'hunt-' + zombie, type: 'boss', zombie, spot, afterCalm: true, card: 'Hunt {boss}', text: '{boss} is loose in the {area}. Hunt it down at {place}.' };
+    : { id: 'hunt-' + zombie, type: 'boss', zombie, spot, afterCalm: true, card: 'Hunt {boss}', text: '{boss} is loose in {area}. Hunt it down at {place}.' };
 }
 
 // two different featured rewards; rich offers (right, hunts) always include a skill point
@@ -161,11 +161,15 @@ function finaleOffer(g) {
   return { slot: 'finale', area: a.key, step: makeObjective(g, a, bossTemplate(g, a, final.zombie, true)), rewards: [] };
 }
 
+// evac: at the final boss's home if it has a way out, else the nearest one. A way out marked
+// { only: boss } (Ground Zero's elevator) opens only when that boss was the final one.
 function evacOffer(g) {
   const { final } = g.run;
-  const all = findSlots(g.world, 'extract');
+  const all = findSlots(g.world, 'extract').filter((s) => !s.only || s.only === final.zombie);
+  const a = areaOf(g, final.area);
+  const cx = (a.x0 + a.x1) / 2, cz = (a.z0 + a.z1) / 2;
   const home = all.filter((s) => s.area === final.area);
-  const s = (home.length ? home : all)[0];
+  const s = home[0] || [...all].sort((p, q) => Math.hypot(p.x - cx, p.z - cz) - Math.hypot(q.x - cx, q.z - cz))[0];
   const step = { id: 'evac', type: 'extract', spot: s, radius: 4, area: s.area };
   step.card = 'Evacuate at ' + placeName(g, s);
   step.text = 'The way out is open. Get everyone to ' + placeName(g, s) + '!';
@@ -342,7 +346,7 @@ export function voteView(g) {
 // multiplier, final boss
 export function runView(g) {
   const run = g.run;
-  return { ph: run.phase, n: run.n, ot: run.links, om: salvageMult(run), fb: ZOMBIES[run.final.zombie].name };
+  return { ph: run.phase, n: run.n, ot: run.links, om: salvageMult(run), fb: ZOMBIES[run.final.zombie].name, fz: run.final.zombie };
 }
 
 // Salvage multiplier a run ends with: a team that falls in overtime loses its last link

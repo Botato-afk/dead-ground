@@ -13,5 +13,16 @@
 // Economy and spawn tags fill the sim's own lists: spawn, perk (extra: { perk }), box, forge, shop.
 // Any other tag (radio, barn, part, fuel …) names a place, so a story step can ask for it by name.
 import { FARM_MODULES } from './farm.js';
+import { CITY_MODULES } from './city.js';
+import { FORT_MODULES } from './fort.js';
+import { SNOW_MODULES } from './snow.js';
+import { LAB_MODULES } from './lab.js';
 
-export const MODULES = { ...FARM_MODULES };
+// one module per key across every file: a key used twice is an error, not a silent overwrite
+export const MODULES = {};
+for (const set of [FARM_MODULES, CITY_MODULES, FORT_MODULES, SNOW_MODULES, LAB_MODULES]) {
+  for (const [key, def] of Object.entries(set)) {
+    if (MODULES[key]) throw new Error(`module '${key}' is defined twice`);
+    MODULES[key] = def;
+  }
+}

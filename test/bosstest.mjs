@@ -13,7 +13,9 @@ const BOSSES = [
 for (const [mapId, type, signature] of BOSSES) {
   const game = makeGame({ mapId, seed: 99, chars: ['brick', 'doc'], names: 'AB' });
   game.calmT = 1e9; // no regular spawns; we control them
-  const sp = game.world.spots.playerSpawn[0];
+  // fight in the open: on a map built from areas, the last start (Harvest Farm's farmland, not the woods)
+  const sp = game.world.areas.length ? game.world.spots.playerSpawn.at(-1) : game.world.spots.playerSpawn[0];
+  for (const p of game.players) [p.x, p.z] = [sp.x + p.id, sp.z];
   const boss = game.spawnZombie(type, sp.x + 9, sp.z, false);
   const used = {};
   let hatched = 0, yanks = 0;

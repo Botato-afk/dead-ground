@@ -242,10 +242,11 @@ export class Renderer {
     this.statics = [];
     const sp = world.spots;
     for (const s of sp.perk) this.statics.push({ k: 'perk', x: s.x, z: s.z - 0.7, perk: s.perk });
-    if (sp.forge) this.statics.push({ k: 'forge', x: sp.forge.x, z: sp.forge.z - 0.8 });
-    if (sp.boonshop) this.statics.push({ k: 'shop', x: sp.boonshop.x, z: sp.boonshop.z - 0.7 });
+    for (const s of sp.forges) this.statics.push({ k: 'forge', x: s.x, z: s.z - 0.8 });
+    for (const s of sp.shops) this.statics.push({ k: 'shop', x: s.x, z: s.z - 0.7 });
     const stationNames = new Set();
-    for (const st of map.story.steps) if (st.type === 'activate') st.spots.forEach((n) => stationNames.add(n));
+    // a story's stations get a console; a run map's modules draw their own machines (generators, reactors …)
+    for (const st of map.story ? map.story.steps : []) if (st.type === 'activate') st.spots.forEach((n) => stationNames.add(n));
     for (const n of stationNames) {
       const s = sp.named[n] && sp.named[n][0];
       if (s) this.statics.push({ k: 'station', x: s.x, z: s.z - 0.8, name: n });
@@ -1735,7 +1736,7 @@ export class Renderer {
       return;
     }
     if (kind === 'item') {
-      const col = { radio_part: '#ffd04a', fuel: '#ff5a3a', detonator: '#ff3a3a', cure: '#5affc8', keycard: '#5ac8ff', charge: '#ff7a4a', sample: '#7affd8', vial: '#7aff7a' }[sub] || '#ffffff';
+      const col = { radio_part: '#ffd04a', fuel: '#ff5a3a', detonator: '#ff3a3a', cure: '#5affc8', keycard: '#5ac8ff', charge: '#ff7a4a', sample: '#7affd8', vial: '#7aff7a', medicine: '#ff6a8a', supplies: '#c8a060', fuse: '#ffe07a', battery: '#7ad0ff', ammo_crate: '#d0b070' }[sub] || '#ffffff';
       const g = c.createLinearGradient(0, Y, 0, Y - u * 5);
       g.addColorStop(0, S.rgba(col, 0.45));
       g.addColorStop(1, S.rgba(col, 0));

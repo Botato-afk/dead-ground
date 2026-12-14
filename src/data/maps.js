@@ -27,7 +27,7 @@ export const MAPS = [
     key: 'farm',
     name: 'Harvest Farm',
     subtitle: 'Day 1 — The outbreak reaches the countryside',
-    size: [96, 96],
+    size: [72, 144],
     crowd: 1.0, // zombies per round vs map 1 (only how many, not how tough)
     theme: THEMES.farm,
     zombies: [
@@ -54,8 +54,8 @@ export const MAPS = [
     },
     // built from modules placed by area data (src/data/areas.js, src/data/modules/farm.js)
     areas: [
-      { area: 'farmstead', at: [0, 0] },
-      { area: 'woods', at: [0, 64] },
+      { area: 'woods', at: [0, 0] },
+      { area: 'farmstead', at: [0, 72] },
     ],
     neighbours: [['farmstead', 'woods']],
     border: { thickness: 4, density: 0.55 },
@@ -576,6 +576,45 @@ export const MAPS = [
       c.spot('forge', 74, 116);
       c.spot('boonshop', 54, 100);
     },
+  },
+  // ------------------------------------------------------------------ 6
+  // The nine-area map (docs/progression-design.md): played as a run, no story. Danger rises toward
+  // the north and the centre: the farm is the outskirts, Ground Zero the core.
+  {
+    id: 6,
+    key: 'zone',
+    name: 'The Quarantine Zone',
+    subtitle: 'Nine areas, one run',
+    size: [216, 216],
+    crowd: 1.0,
+    theme: THEMES.farm, // only where no area is (each area has its own look)
+    zombies: [{ type: 'walker', weight: 10, minThreat: 1 }], // likewise: each area has its own pool
+    miniboss: 'juggernaut',
+    boss: 'patientzero',
+    newWeapons: [],
+    //   Frozen Wilds [3]     | Whiteout Station [3] | Fort Ironside [3]
+    //   Woods & Graveyard [1]| Ground Zero [4]      | Riverside [2]
+    //   Farmstead [1]        | Downtown [2]         | Subway & Substations [2]
+    areas: [
+      { area: 'wilds', at: [0, 0] },
+      { area: 'whiteout', at: [72, 0] },
+      { area: 'fort', at: [144, 0] },
+      { area: 'woods', at: [0, 72] },
+      { area: 'groundzero', at: [72, 72] },
+      { area: 'riverside', at: [144, 72] },
+      { area: 'farmstead', at: [0, 144] },
+      { area: 'downtown', at: [72, 144] },
+      { area: 'subway', at: [144, 144] },
+    ],
+    neighbours: [
+      ['wilds', 'whiteout'], ['whiteout', 'fort'],
+      ['woods', 'groundzero'], ['groundzero', 'riverside'],
+      ['farmstead', 'downtown'], ['downtown', 'subway'],
+      ['wilds', 'woods'], ['woods', 'farmstead'],
+      ['whiteout', 'groundzero'], ['groundzero', 'downtown'],
+      ['fort', 'riverside'], ['riverside', 'subway'],
+    ],
+    border: { thickness: 4, density: 0.55 },
   },
 ];
 

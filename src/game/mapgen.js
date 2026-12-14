@@ -18,7 +18,7 @@ export function createWorld(mapDef, { raw = false } = {}) {
     decor: [],
     lights: [],
     doors: [],
-    spots: { playerSpawn: [], box: [], perk: [], forge: null, boonshop: null, zspawn: [], named: {}, loot: [] },
+    spots: { playerSpawn: [], box: [], perk: [], forge: null, boonshop: null, forges: [], shops: [], zspawn: [], named: {}, loot: [] },
     // every slot with its tags, area and module: what objectives look up (findSlots in modules.js)
     slots: [],
     // areas [{ key, name, tier, x0, z0, x1, z1, theme, zombies, roles, neighbours }], placed modules
@@ -170,9 +170,7 @@ function finalizeSpots(world, rng) {
   };
   const { spots } = world;
   // a slot can sit in several lists (world.slots, spots.named.radio, spots.named.station …): move it once
-  const all = new Set([...world.slots, ...spots.playerSpawn, ...spots.box, ...spots.perk, ...spots.loot, ...Object.values(spots.named).flat()]);
-  if (spots.forge) all.add(spots.forge);
-  if (spots.boonshop) all.add(spots.boonshop);
+  const all = new Set([...world.slots, ...spots.playerSpawn, ...spots.box, ...spots.perk, ...spots.loot, ...spots.forges, ...spots.shops, ...Object.values(spots.named).flat()]);
   all.forEach(fix);
 
   // Zombie spawn points: evenly spread free cells (they claw out of the ground anywhere)

@@ -178,8 +178,7 @@ export class Hud {
     }
     g.lineWidth = 2;
     g.strokeStyle = '#ffffff';
-    const shop = world.spots.boonshop;
-    if (shop) {
+    for (const shop of world.spots.shops) {
       // purple diamond
       g.beginPath();
       g.moveTo(shop.x * S, shop.z * S - 8);
@@ -191,8 +190,7 @@ export class Hud {
       g.fill();
       g.stroke();
     }
-    const forge = world.spots.forge;
-    if (forge) {
+    for (const forge of world.spots.forges) {
       // orange square
       g.fillStyle = '#ff8a3a';
       g.fillRect(forge.x * S - 5, forge.z * S - 5, 10, 10);
@@ -211,8 +209,8 @@ export class Hud {
     const bg = big.getContext('2d');
     bg.drawImage(c, 0, 0, big.width, big.height);
     for (const s of world.spots.perk) this.mapText(bg, PERKS[s.perk].name, s.x * fit, s.z * fit, hex(PERKS[s.perk].color));
-    if (shop) this.mapText(bg, 'Upgrade Machine', shop.x * fit, shop.z * fit, '#d2a8ff');
-    if (forge) this.mapText(bg, 'Weapon Forge', forge.x * fit, forge.z * fit, '#ffaa60');
+    for (const shop of world.spots.shops) this.mapText(bg, 'Upgrade Machine', shop.x * fit, shop.z * fit, '#d2a8ff');
+    for (const forge of world.spots.forges) this.mapText(bg, 'Weapon Forge', forge.x * fit, forge.z * fit, '#ffaa60');
     this.bigMapImg = big;
     this.el.bigmapTitle.textContent = map.name;
   }

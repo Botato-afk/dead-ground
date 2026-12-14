@@ -71,7 +71,7 @@ function run(name, opts, seconds, god, expectWin) {
   }
 }
 
-for (const m of MAPS) {
+for (const m of MAPS.filter((m) => m.story)) {
   run(`map${m.id} story god solo`, { mapId: m.id, mode: 'story', players: 1, charOffset: m.id }, 1800, true, true);
   run(`map${m.id} story god 4p`, { mapId: m.id, mode: 'story', players: 4, charOffset: m.id }, 1800, true, true);
   run(`map${m.id} story normal 2p`, { mapId: m.id, mode: 'story', players: 2, charOffset: m.id }, 240, false, false);
@@ -98,7 +98,7 @@ for (const m of MAPS.filter((m) => m.areas)) {
 }
 // Loot containers: every map has plenty, they're reachable (doors opened), searching drops loot.
 for (const m of MAPS) {
-  const g = makeGame({ mapId: m.id, mode: 'story', seed: 3, unlockedMap: m.id });
+  const g = makeGame({ mapId: m.id, mode: m.story ? 'story' : 'run', seed: 3, unlockedMap: m.id });
   for (const d of g.world.doors) if (d.cost < 99999) g.openDoor(d.id);
   const sp = g.world.spots.playerSpawn[0];
   g.field.compute([sp], g.sgrid);

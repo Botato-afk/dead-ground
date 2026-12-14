@@ -13,6 +13,11 @@
 // boss: the boss that lives here. A run draws its final boss from these; the others turn up now
 // and then as hunts in their home areas.
 
+import { CITY_AREAS } from './areas/city.js';
+import { FORT_AREAS } from './areas/fort.js';
+import { SNOW_AREAS } from './areas/snow.js';
+import { LAB_AREAS } from './areas/lab.js';
+
 const FARM_POOL = [
   { type: 'walker', weight: 10, minThreat: 1 },
   { type: 'runner', weight: 3, minThreat: 2 },
@@ -30,13 +35,15 @@ export const THEMES = {
   },
 };
 
-export const AREAS = {
-  // Harvest Farm's north: farmhouse with the radio, barn and silos, crop field, helipad meadow, shed
+// the farm's own areas; the rest live in src/data/areas/ (one file per old map) and join below
+const FARM_AREAS = {
+  // Harvest Farm's farmyard: the farmhouse with the radio, barn and silos, crop field, helipad.
+  // South-west corner of the map: the Woods to the north, Downtown to the east.
   farmstead: {
     key: 'farmstead',
     name: 'Farmstead',
     tier: 1,
-    size: [96, 64],
+    size: [72, 72],
     theme: THEMES.farm,
     zombies: FARM_POOL,
     roles: ['pickup', 'dropoff', 'station', 'defend', 'boss'],
@@ -46,79 +53,108 @@ export const AREAS = {
       { id: 'fuel', type: 'deliver', item: 'fuel', label: 'Fuel Can', from: 'pickup', to: 'dropoff', radius: 3, card: 'Haul fuel to {to}', text: 'The generator at {to} is dry. Haul the fuel can from {from}.' },
       { id: 'repair', type: 'activate', spots: ['station'], hold: 6, label: 'Repair', card: 'Get {place} running', text: 'Get the equipment at {place} running again: hold E to repair it.' },
       { id: 'hold', type: 'defend', spot: 'defend', radius: 6, time: 45, horde: true, card: 'Hold {place}', text: 'A horde is coming. Hold {place} for 45 seconds.' },
-      { id: 'runners', type: 'hunt', zombie: 'runner', count: 10, card: 'Hunt 10 runners', text: 'Runners are tracking the noise. Kill 10 of them in the {area}.' },
+      { id: 'runners', type: 'hunt', zombie: 'runner', count: 10, card: 'Hunt 10 runners', text: 'Runners are tracking the noise. Kill 10 of them in {area}.' },
     ],
     paths: [
-      { pts: [[46, 64], [47, 56]], w: 3 },
-      { pts: [[44, 56], [34, 54], [24, 44], [19, 30], [19, 25]], w: 2.6 },
-      { pts: [[52, 55], [62, 55], [70, 52], [78, 50]], w: 2.6 },
-      { pts: [[44, 60], [32, 60], [20, 58]], w: 2.2 },
-      { pts: [[62, 34], [64, 40], [62, 46]], w: 2 },
+      { pts: [[36, 0], [36, 20], [37, 38]], w: 3 },
+      { pts: [[36, 56], [36, 66]], w: 3 },
+      { pts: [[72, 36], [58, 40], [45, 46]], w: 2.6 },
+      { pts: [[35, 48], [24, 48], [17, 34], [17, 24]], w: 2.4 },
+      { pts: [[44, 50], [52, 56]], w: 2.2 },
+      { pts: [[28, 50], [19, 55]], w: 2.2 },
     ],
     modules: [
-      { m: 'farmhouse', at: [38, 38] },
-      { m: 'barn', at: [8, 8] },
-      { m: 'silos', at: [32, 8] },
-      { m: 'cropfield', at: [57, 7] },
-      { m: 'helipad', at: [72, 44] },
-      { m: 'windmill', at: [61, 44] },
-      { m: 'well', at: [33, 51] },
-      { m: 'toolshed', at: [6, 52] },
+      { m: 'barn', at: [5, 5] },
+      { m: 'silos', at: [28, 6] },
+      { m: 'cropfield', at: [41, 6], rot: 1 }, // 6 from the top: its north doorway clears a map-edge tree border
+      { m: 'farmhouse', at: [28, 40] },
+      { m: 'helipad', at: [52, 50] },
+      { m: 'well', at: [22, 44] },
+      { m: 'toolshed', at: [6, 50] },
     ],
     props: [
-      ['lootCar', 57, 52, true, '#c0392b'],
-      ['flowers', 70, 60, 2.5],
-      ['flowers', 88, 44, 2],
-      ['loot', 'body', 22, 40],
-      ['loot', 'body', 70, 46],
-      ['loot', 'toolbox', 37, 24],
-      ['loot', 'crate', 87, 36, 'w'],
-      ['loot', 'body', 10, 46],
+      ['reserve', 27, 56, 18, 11], // a clearing where the team starts
+      ['lootCar', 46, 62, true, '#c0392b'],
+      ['flowers', 26, 62, 2.5],
+      ['flowers', 66, 46, 2],
+      ['loot', 'body', 20, 30],
+      ['loot', 'body', 50, 44],
+      ['loot', 'toolbox', 31, 26],
+      ['loot', 'crate', 66, 40, 'w'],
+      ['loot', 'body', 10, 40],
     ],
     slots: [
-      { tags: ['spawn'], at: [48, 58] },
-      { tags: ['spawn'], at: [46, 59] },
-      { tags: ['spawn'], at: [50, 59] },
-      { tags: ['spawn'], at: [48, 61] },
-      { tags: ['spawn'], at: [44, 58] },
-      { tags: ['perk'], at: [34, 35], perk: 'tough' },
-      { tags: ['perk'], at: [66, 57], perk: 'quick' },
-      { tags: ['perk'], at: [24, 34], perk: 'swift' },
-      { tags: ['perk'], at: [88, 60], perk: 'rapid' },
-      { tags: ['box'], at: [44, 62] },
-      { tags: ['box'], at: [22, 50] },
-      { tags: ['box'], at: [70, 40] },
+      { tags: ['spawn'], at: [36, 62] },
+      { tags: ['spawn'], at: [34, 63] },
+      { tags: ['spawn'], at: [38, 63] },
+      { tags: ['spawn'], at: [36, 64] },
+      { tags: ['spawn'], at: [32, 62] },
+      { tags: ['perk'], at: [47, 47], perk: 'tough' },
+      { tags: ['box'], at: [22, 38] },
     ],
-    filler: { trees: 40, bushes: 27, rocks: 5, flowers: 12 },
+    filler: { trees: 26, bushes: 20, rocks: 4, flowers: 10 },
   },
 
-  // Harvest Farm's south: pond, orchard, survivors' camp, graveyard
+  // Harvest Farm's woods: the pond, the orchard, the survivors' camp, the graveyard, the windmill.
+  // West-middle of the map: Frozen Wilds to the north, Ground Zero to the east, Farmstead south.
   woods: {
     key: 'woods',
     name: 'Woods & Graveyard',
     tier: 1,
-    size: [96, 32],
+    size: [72, 72],
     theme: THEMES.woods,
     zombies: FARM_POOL,
-    roles: ['pickup', 'souls', 'defend', 'escort'],
+    roles: ['pickup', 'souls', 'defend', 'escort', 'station'],
     objectives: [
       { id: 'souls', type: 'souls', spot: 'souls', radius: 7, count: 15, card: 'Feed the collector at {place}', text: 'Something at {place} hungers. Kill 15 zombies near the collector.' },
       { id: 'escort', type: 'escort', from: 'escort', to: 'escort', speed: 1.6, radius: 4.5, card: 'Escort the scout drone', text: 'Escort the scout drone from {from} to {to}. It only moves with someone close.' },
       { id: 'supplies', type: 'collect', item: 'supplies', label: 'Lost Supplies', count: 3, spots: 'pickup', card: 'Recover 3 lost supplies', text: 'Survivors dropped their supplies in the woods. Recover 3 of them.' },
       { id: 'camp', type: 'defend', spot: 'defend', radius: 10, time: 60, horde: true, card: 'Survive at {place}', text: 'Dig in at {place} and survive the horde for 60 seconds.' },
-      { id: 'runners', type: 'hunt', zombie: 'runner', count: 10, card: 'Hunt 10 runners', text: 'Runners are stalking the treeline. Kill 10 of them in the {area}.' },
+      { id: 'runners', type: 'hunt', zombie: 'runner', count: 10, card: 'Hunt 10 runners', text: 'Runners are stalking the treeline. Kill 10 of them in {area}.' },
+      { id: 'pump', type: 'activate', spots: ['station'], hold: 6, label: 'Repair the pump', card: 'Repair the pump at {place}', text: 'The survivors need clean water. Repair the pump at {place}: hold E.' },
     ],
     paths: [
-      { pts: [[48, 31], [48, 14], [46, 2], [46, 0]], w: 3 },
-      { pts: [[50, 4], [56, 14], [60, 20]], w: 2.2 },
+      { pts: [[36, 0], [34, 14], [36, 30], [36, 72]], w: 3 },
+      { pts: [[36, 36], [52, 36], [72, 36]], w: 2.6 },
+      { pts: [[34, 14], [22, 14], [16, 18]], w: 2.2 },
+      { pts: [[36, 30], [50, 20]], w: 2.2 },
+      { pts: [[36, 46], [22, 48]], w: 2.2 },
     ],
     modules: [
-      { m: 'pond', at: [63, 0] },
-      { m: 'orchard', at: [24, 4] },
-      { m: 'camp', at: [55, 18] },
-      { m: 'graveyard', at: [6, 14] },
+      { m: 'graveyard', at: [8, 8] },
+      { m: 'camp', at: [46, 12] },
+      { m: 'windmill', at: [22, 26] },
+      { m: 'orchard', at: [7, 40] },
+      { m: 'pond', at: [40, 46] },
     ],
-    slots: [{ tags: ['shop'], at: [52, 20] }],
-    filler: { trees: 20, bushes: 13, rocks: 3, flowers: 6 },
+    slots: [
+      { tags: ['spawn'], at: [36, 40] },
+      { tags: ['spawn'], at: [34, 41] },
+      { tags: ['spawn'], at: [38, 41] },
+      { tags: ['spawn'], at: [36, 42] },
+      { tags: ['spawn'], at: [33, 39] },
+      { tags: ['shop'], at: [44, 32] },
+    ],
+    props: [
+      ['reserve', 26, 34, 24, 12], // a clearing where the team starts
+      ['loot', 'body', 28, 60],
+      ['loot', 'crate', 58, 30, 's'],
+      ['loot', 'toolbox', 20, 34],
+      ['loot', 'body', 60, 8],
+      ['loot', 'crate', 14, 28, 'e'],
+      ['loot', 'body', 62, 62],
+      ['loot', 'toolbox', 50, 40],
+      ['loot', 'crate', 26, 64, 'n'],
+    ],
+    filler: { trees: 70, bushes: 30, rocks: 6, flowers: 8 },
   },
 };
+
+// likewise one area per key
+export const AREAS = {};
+for (const set of [FARM_AREAS, CITY_AREAS, FORT_AREAS, SNOW_AREAS, LAB_AREAS]) {
+  for (const [key, def] of Object.entries(set)) {
+    if (AREAS[key]) throw new Error(`area '${key}' is defined twice`);
+    AREAS[key] = def;
+  }
+}

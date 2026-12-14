@@ -62,13 +62,14 @@ for (const [key, def] of Object.entries(MODULES)) {
   const covered = world.regions.reduce((s, r) => s + (r.x1 - r.x0) * (r.z1 - r.z0), 0);
   check('farm: one region per area, with its theme, covering the map', regionsOk && covered === world.W * world.H, `${world.regions.length} regions, ${covered} / ${world.W * world.H} cells`);
   const nb = world.areas.map((a) => `${a.key}->${a.neighbours.join('+')}`).join(' ');
-  check('farm: neighbour graph from map data', nb === 'farmstead->woods woods->farmstead', nb);
+  check('farm: neighbour graph from map data', nb === 'woods->farmstead farmstead->woods', nb);
   // the story's own names: one slot each, so the station the renderer draws is the one the sim picks
   const single = ['radio', 'barn', 'helipad'].map((t) => findSlots(world, t).length);
   check('farm: story places (radio, barn, helipad) are one slot each, radio parts six', single.every((n) => n === 1) && findSlots(world, 'part').length === 6, `${single.join('/')} + ${findSlots(world, 'part').length} parts`);
-  const old = { perk: 4, box: 3, playerSpawn: 5 };
-  const econ = Object.entries(old).every(([k, n]) => world.spots[k].length === n) && !!world.spots.boonshop && world.spots.loot.length === 18 && world.doors.length === 1;
-  check('farm: same economy as before (4 perks, 3 box spots, 5 spawns, shop, 18 loot, 1 debris door)', econ);
+  // its share of the nine-area map's economy (docs/progression-design.md), and no debris doors
+  const want = { perk: 1, box: 1, playerSpawn: 10, shops: 1, forges: 0 };
+  const econ = Object.entries(want).every(([k, n]) => world.spots[k].length === n) && world.spots.loot.length >= 18 && world.doors.length === 0;
+  check('farm: its economy (1 perk, 1 box, 10 spawns, 1 Upgrade Machine), 18+ loot, no debris doors', econ, Object.keys(want).map((k) => `${k} ${world.spots[k].length}`).join(', ') + `, loot ${world.spots.loot.length}, doors ${world.doors.length}`);
 }
 
 // ------------------------------------------------------------ slot queries
@@ -134,9 +135,8 @@ function playStory(map, seed) {
   return g;
 }
 const layouts = {
-  'woods north of the farmstead': { size: [96, 96], areas: [{ area: 'woods', at: [0, 0] }, { area: 'farmstead', at: [0, 32] }] },
-  'side by side': { size: [192, 64], areas: [{ area: 'farmstead', at: [0, 0] }, { area: 'woods', at: [96, 0] }] },
-  'woods moved 8 east': { size: [104, 96], areas: [{ area: 'farmstead', at: [0, 0] }, { area: 'woods', at: [8, 64] }] },
+  'farmstead north of the woods': { size: [72, 144], areas: [{ area: 'farmstead', at: [0, 0] }, { area: 'woods', at: [0, 72] }] },
+  'side by side': { size: [144, 72], areas: [{ area: 'farmstead', at: [0, 0] }, { area: 'woods', at: [72, 0] }] },
 };
 for (const [name, layout] of Object.entries(layouts)) {
   const map = { ...farm, ...layout };

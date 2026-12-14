@@ -18,6 +18,9 @@ const SCENES = [
   { map: BIG_ID, name: 'Big world (230 m, 4 areas)', zoom: 1 },
   // the camera sweeps across two area borders at 12 m/s: ground tiles paint on the fly, themes blend
   { map: BIG_ID, name: 'Big world sweep across borders, zoomed out', zoom: 0.65, sweep: [[40, 40], [12, 12]] },
+  // the nine-area map: standing in Ground Zero, then Farmstead → Downtown → Ground Zero at 12 m/s
+  { map: 6, name: 'Quarantine Zone: Ground Zero', zoom: 1, sweep: [[108, 112], [0, 0]] },
+  { map: 6, name: 'Quarantine Zone sweep, zoomed out', zoom: 0.65, sweep: [[40, 180], [8.5, -8.5]] },
 ];
 
 export async function runPerf(app, opts = {}) {

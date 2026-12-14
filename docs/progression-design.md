@@ -173,7 +173,13 @@ The per-run skill web (`docs/skill-web-design.md`) assumes a roguelike run that 
      - Rewards for now: skill point, weapon cache (a gun at each survivor's feet), free perk, supplies. Bargains wait for the economy rethink. The right ("danger") offer and boss hunts always include a skill point.
      - A run's hunt counts kills inside its area only, and points a team that's elsewhere to the area.
      - While a vote is open, number keys vote (not weapon slots or quick picks).
-  5. **The other areas, ported:** the nine-area map.
+  5. **The other areas, ported:** the nine-area map. **Built**, as map 6, "The Quarantine Zone" (216 m, played as a run; the lobby's Run tab picks it):
+     - Each area is one file pair: modules in `src/data/modules/<set>.js`, areas in `src/data/areas/<set>.js` (Harvest Farm's are in `src/data/areas.js`). A module or area key defined twice is an error at load.
+     - `node scripts/check-area.mjs [--map] <area…>` checks one area against the contract (72 × 72, gateways clear and reachable from each other, 3+ slots per role, every objective template generates, every module builds in all 8 orientations) and can print it as an ASCII map.
+     - The middle 12 m of every edge shared with a neighbour stays clear 4 m deep (`GATE` in `modules.js`), and nothing random grows in front of a module's doorway.
+     - Zombies rise from the pool of the area they spawn in. A map can have several forges and Upgrade Machines.
+     - Evac is at the final boss's home if it has a way out, else the nearest one. Ground Zero's elevator (`only: 'patientzero'`) opens only when Patient Zero was the final boss, and that win plays the old finale cutscene.
+     - Harvest Farm (map 1) is now the Woods (north) and Farmstead (south), 72 × 144. The story maps 2–5 keep their old builds until step 6.
   6. **Salvage score UI, loot formula, lobby and menus,** and removing endless, story and debris doors.
   7. **Budget harness on the new mode,** and tuning to the 20–25 minute, 24-point targets.
 

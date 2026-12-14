@@ -92,7 +92,7 @@ export const FARM_MODULES = {
     size: [13, 13],
     build(m) {
       m.decor('helipad', 6, 6, {});
-      m.slot(['helipad', 'extract', 'station', 'boss', 'defend'], 6, 6);
+      m.slot(['helipad', 'extract', 'station', 'boss', 'defend', 'dropoff'], 6, 6);
       m.reserve(0, 0, 13, 13);
     },
   },
@@ -103,7 +103,7 @@ export const FARM_MODULES = {
     build(m) {
       m.solid(1, 1, 3, 3, { kind: 'windmill', h: 5 });
       m.reserve(0, 0, 5, 5);
-      m.slot(['station', 'dropoff'], 2.5, 5.5);
+      m.slot(['pump', 'station', 'dropoff'], 2.5, 5.5);
     },
   },
 
@@ -117,14 +117,13 @@ export const FARM_MODULES = {
     },
   },
 
-  // Tool shed behind debris (rare chest inside)
+  // Tool shed (rare chest inside)
   toolshed: {
     name: 'the tool shed',
     size: [13, 11],
     doors: [{ side: 'e', at: 5, w: 2 }],
     build(m) {
       m.building(0, 0, 13, 11, { gaps: { e: [[4, 2]] }, color: '#9a8a6a', floor: '#6a5238' });
-      m.door(12, 5, 1, 2, 750, 'Clear Debris');
       m.slot(['part', 'pickup'], 3, 3);
       m.loot('chest', 2, 8, 'e');
       m.loot('toolbox', 8, 8);
@@ -140,6 +139,8 @@ export const FARM_MODULES = {
       m.decor('dock', 1, 6, { w: 4, d: 2 });
       m.loot('body', 1, 1);
       m.slot(['part', 'pickup', 'escort'], 24, 16);
+      m.solid(22, 13, 1, 1, { kind: 'well', h: 1.2, low: true }); // the pump
+      m.slot(['pump', 'station'], 22.5, 15);
       m.rock(22, 2, 2, 1);
       for (let k = 0; k < 10; k++) m.decor('reeds', 3 + m.rng() * 18, 2 + m.rng() * 13);
     },
@@ -154,6 +155,7 @@ export const FARM_MODULES = {
       m.slot(['part', 'pickup'], 9, 10);
       m.slot(['souls', 'defend', 'escort'], 11, 14);
       m.loot('crate', 0, 16, 'e');
+      m.slot(['pump', 'station'], 1, 2); // the irrigation pump
     },
   },
 

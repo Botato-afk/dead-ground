@@ -198,7 +198,7 @@ const earnedBy = (pl, t) => pl.earnedAt[Math.min(pl.earnedAt.length - 1, Math.fl
 const MARKS = [5, 10, 15, 20, 25];
 console.log('CURVE (endless, 25 min): level-ups by minute ' + MARKS.join('/'));
 const specs = [];
-for (const tier of Object.keys(TIERS)) for (const players of [1, 4]) for (const m of MAPS) for (const seed of SEEDS) {
+for (const tier of Object.keys(TIERS)) for (const players of [1, 4]) for (const m of MAPS.filter((m) => m.story)) for (const seed of SEEDS) {
   specs.push({ name: `endless-${m.id}-${players}-${tier}-${seed}`, mapId: m.id, mode: 'endless', players, tier, seed, maxSec: 1500 });
 }
 const played = await playAll(specs);

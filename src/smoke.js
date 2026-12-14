@@ -194,7 +194,7 @@ export async function runSmoke(app) {
     await shot('00b-main-bugtab');
 
     const chars = ['brick', 'sparks', 'mags', 'rook', 'volt'];
-    for (const m of MAPS) {
+    for (const m of MAPS.filter((m) => m.story)) {
       app.openLobby('solo');
       app.lobby.unlocked = 5;
       app.lobby.mapId = m.id;

@@ -29,6 +29,22 @@ import { MODULES } from '../data/modules/index.js';
 import { AREAS } from '../data/areas.js';
 
 const DIRS = { n: [0, -1], s: [0, 1], w: [-1, 0], e: [1, 0] };
+
+// Gateways: the middle GATE.w cells of every area edge, GATE.d cells deep, stay open ground, so
+// a team can walk to any neighbour however areas are arranged. Where two areas meet, the shared
+// edge's gateway is reserved before filler goes down; modules and props must leave all four clear.
+export const GATE = { w: 12, d: 4 };
+
+// an area's gateway strips in its local cells: { side: [x, z, w, d] }
+export function gateRects([w, d]) {
+  const gx = Math.floor((w - GATE.w) / 2), gz = Math.floor((d - GATE.w) / 2);
+  return {
+    n: [gx, 0, GATE.w, GATE.d],
+    s: [gx, d - GATE.d, GATE.w, GATE.d],
+    w: [0, gz, GATE.d, GATE.w],
+    e: [w - GATE.d, gz, GATE.d, GATE.w],
+  };
+}
 const sideOf = (dx, dz) => (dx < 0 ? 'w' : dx > 0 ? 'e' : dz < 0 ? 'n' : 's');
 
 // Local -> world for a w x d footprint placed with its corner at (ox, oz)
@@ -131,6 +147,8 @@ export function placeModule(base, world, p, ax, az, areaKey, rng) {
     return { side: T.side(side), cells };
   });
   world.modules.push({ key: p.m, id, area: areaKey, x0, z0, x1: x0 + W, z1: z0 + D, theme: def.theme || null, doors });
+  // nothing random (filler, border trees) may grow in front of a doorway
+  for (const d of doors) for (const [x, z] of d.cells) base.reserve(x, z, 1, 1);
   def.build(localCtx(base, world, T, def.size, rng, { area: areaKey, module: id }));
 }
 
@@ -174,6 +192,17 @@ export function buildAreas(base, world, mapDef) {
     for (const p of def.modules || []) placeModule(base, world, p, x0, z0, key, rng);
     for (const [shape, ...args] of def.props || []) c[shape](...args);
     for (const { tags, at, ...extra } of def.slots || []) c.slot(tags, at[0], at[1], extra);
+  }
+  // keep the gateways between neighbours clear of filler (and of the map's border trees)
+  for (const a of world.areas) {
+    const rects = gateRects([a.x1 - a.x0, a.z1 - a.z0]);
+    for (const k of a.neighbours) {
+      const b = byKey[k];
+      const side = b.x1 === a.x0 ? 'w' : b.x0 === a.x1 ? 'e' : b.z1 === a.z0 ? 'n' : b.z0 === a.z1 ? 's' : null;
+      if (!side) continue;
+      const [x, z, w, d] = rects[side];
+      base.reserve(a.x0 + x, a.z0 + z, w, d);
+    }
   }
   if (mapDef.border) base.forestBorder(mapDef.border.thickness, mapDef.border.density);
   for (const { def, rng, c } of placed) {

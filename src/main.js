@@ -616,16 +616,19 @@ class App {
   setMode(mode) {
     if (!this.lobby || this.lobby.kind === 'client' || this.lobby.mode === mode) return;
     this.lobby.mode = mode;
-    // a run needs a map built from areas
-    if (mode === 'run' && !getMap(this.lobby.mapId).areas) this.lobby.mapId = MAPS.find((m) => m.areas).id;
+    // a run needs a map built from areas (the newest: the nine-area map); a story needs a story
+    if (mode === 'run' && !getMap(this.lobby.mapId).areas) this.lobby.mapId = MAPS.filter((m) => m.areas).pop().id;
+    if (mode !== 'run' && !getMap(this.lobby.mapId).story) this.lobby.mapId = 1;
     this.syncLobby(true);
   }
 
   selectMap(id) {
     if (!this.lobby || this.lobby.kind === 'client') return;
-    if (id > this.lobby.unlocked) return this.toast('Beat the previous map to unlock this one.');
+    const m = getMap(id);
+    if (this.lobby.mode === 'run' && !m.areas) return this.toast('This map is not built for runs.');
+    if (this.lobby.mode !== 'run' && !m.story) return this.toast('This map is played as a run.');
+    if (this.lobby.mode !== 'run' && id > this.lobby.unlocked) return this.toast('Beat the previous map to unlock this one.');
     if (id === this.lobby.mapId) return;
-    if (this.lobby.mode === 'run' && !getMap(id).areas) return this.toast('Only Harvest Farm is built for runs so far.');
     this.lobby.mapId = id;
     this.syncLobby(true);
   }
@@ -671,13 +674,13 @@ class App {
     });
     // maps
     $('#map-list').innerHTML = MAPS.map((m) => {
-      const locked = m.id > L.unlocked;
+      const locked = L.mode !== 'run' && m.id > L.unlocked && !!m.story;
       const best = this.profile.best[m.id];
       const done = this.profile.completed.includes(m.id);
       return `<button class="map-card ${m.id === L.mapId ? 'selected' : ''} ${locked ? 'locked' : ''}" data-map="${m.id}" ${isClient ? 'disabled' : ''}>
         <span class="mc-name">${m.id}. ${m.name} ${locked ? '🔒' : done ? '✔' : ''}</span>
         <span class="mc-sub">${m.subtitle}</span>
-        <span class="mc-tag">${L.mode === 'run' && !m.areas ? 'Not built for runs yet' : locked ? 'Complete map ' + (m.id - 1) + ' to unlock' : best ? 'Endless best: threat ' + best : ''}</span>
+        <span class="mc-tag">${L.mode === 'run' && !m.areas ? 'Not built for runs' : L.mode !== 'run' && !m.story ? 'Runs only' : locked ? 'Complete map ' + (m.id - 1) + ' to unlock' : best ? 'Endless best: threat ' + best : ''}</span>
       </button>`;
     }).join('');
     $$('[data-map]').forEach((b) => b.addEventListener('click', () => this.selectMap(+b.dataset.map)));
@@ -805,7 +808,7 @@ class App {
     $('#intro-title').textContent = m.name;
     $('#intro-text').textContent = opts.mode === 'story' ? m.story.intro : opts.mode === 'run' ? RUN_BLURB : 'No rescue is coming. Survive as long as you can as the threat climbs. A boss rises every fifth threat level.';
     $('#intro-steps').innerHTML = opts.mode === 'story' ? m.story.steps.map((s) => `<li>${esc(s.text)}</li>`).join('') : '';
-    $('#intro-extra').textContent = `New weapons: ${m.newWeapons.map((w) => WEAPONS[w].name).join(', ')} · Boss: ${ZOMBIES[m.boss].name}`;
+    $('#intro-extra').textContent = opts.mode === 'run' ? `${m.areas.length} areas · the final boss is drawn each run` : `New weapons: ${m.newWeapons.map((w) => WEAPONS[w].name).join(', ')} · Boss: ${ZOMBIES[m.boss].name}`;
     $('#intro-go').textContent = this.session.role === 'solo' ? 'Begin' : 'Close';
     $('#overlay-intro').classList.add('show');
     this.session.setPaused(true);
@@ -893,7 +896,9 @@ class App {
 
     $('#overlay-pause').classList.remove('show');
     this.endSession();
-    if (win && mode === 'story' && m.id === 5 && !this.smoke) {
+    // the getaway cutscene: Ground Zero's story, or a run whose final boss was Patient Zero
+    const finale = (mode === 'story' && m.id === 5) || (mode === 'run' && snap.rn && snap.rn.fz === 'patientzero');
+    if (win && finale && !this.smoke) {
       // the getaway cutscene, with this team's survivors (yours first)
       const screen = this.screen;
       await playFinale(this, [me, ...snap.P.filter((q) => q !== me)].filter(Boolean).map((q) => q.c));

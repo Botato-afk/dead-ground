@@ -9,8 +9,10 @@
 //   decor(kind, x, z, o)   glow(x, z, props)      (glow: a light source)
 //   door, spot/slot, loot, lootCar, pond, path
 
-// Slot tags that fill the sim's spawn and economy lists, rather than the objective lookups
-const LIST_TAGS = { spawn: 'playerSpawn', perk: 'perk', box: 'box' };
+// Slot tags that fill the sim's spawn and economy lists, rather than the objective lookups. A map
+// can have several forges and Upgrade Machines (spots.forges, spots.shops); spots.forge and
+// spots.boonshop are the first of each.
+const LIST_TAGS = { spawn: 'playerSpawn', perk: 'perk', box: 'box', forge: 'forges', shop: 'shops' };
 const ONE_TAGS = { forge: 'forge', shop: 'boonshop' };
 // old spot type names that are tags under another name
 const TAG_OF = { playerSpawn: 'spawn', boonshop: 'shop' };
@@ -24,8 +26,8 @@ export function addSlot(c, world, tags, x, z, extra, where = {}) {
   const { spots } = world;
   for (const t of tags) {
     if (LIST_TAGS[t]) spots[LIST_TAGS[t]].push(s);
-    else if (ONE_TAGS[t]) spots[ONE_TAGS[t]] = s;
-    else (spots.named[t] = spots.named[t] || []).push(s);
+    if (ONE_TAGS[t]) spots[ONE_TAGS[t]] = spots[ONE_TAGS[t]] || s;
+    if (!LIST_TAGS[t] && !ONE_TAGS[t]) (spots.named[t] = spots.named[t] || []).push(s);
   }
   world.slots.push(s);
   c.reserve(Math.floor(x) - 1, Math.floor(z) - 1, 3, 3);
