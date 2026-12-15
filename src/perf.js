@@ -18,7 +18,11 @@ const SCENES = [
   { map: BIG_ID, name: 'Big world (230 m, 4 areas)', zoom: 1 },
   // the camera sweeps across two area borders at 12 m/s: ground tiles paint on the fly, themes blend
   { map: BIG_ID, name: 'Big world sweep across borders, zoomed out', zoom: 0.65, sweep: [[40, 40], [12, 12]] },
-  // the nine-area map: standing in Ground Zero, then Farmstead → Downtown → Ground Zero at 12 m/s
+  // the old Ground Zero's central lab (its spawn above is an empty corner), for a fair comparison
+  { map: 5, name: 'Ground Zero: central lab', zoom: 1, sweep: [[64, 66], [0, 0]] },
+  // the nine-area map: standing in Ground Zero, then Farmstead → Downtown → Ground Zero at 12 m/s.
+  // Its Ground Zero runs twice: glows blended one by one at full size, then on the 1/4-size layer.
+  { map: 6, name: 'Quarantine Zone: Ground Zero, full-size glows', zoom: 1, sweep: [[108, 112], [0, 0]], lightScale: 1 },
   { map: 6, name: 'Quarantine Zone: Ground Zero', zoom: 1, sweep: [[108, 112], [0, 0]] },
   { map: 6, name: 'Quarantine Zone sweep, zoomed out', zoom: 0.65, sweep: [[40, 180], [8.5, -8.5]] },
 ];
@@ -45,6 +49,7 @@ export async function runPerf(app, opts = {}) {
       if (opts.vector) r.drawSolidCached = r.drawSolid; // compare against uncached prop drawing
       r.adaptQuality = () => {}; // measure at full quality
       r.zoom = sc.zoom;
+      if (sc.lightScale) r.lightScale = sc.lightScale;
       g.setThreat(10);
       g.calmT = 1e9; // we spawn the horde ourselves
       const p = g.players[0];

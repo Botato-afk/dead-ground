@@ -30,6 +30,7 @@ const ANIMATED = new Set(['windmill', 'fountain', 'campfire', 'console', 'reacto
 // Props that look alike share one sprite (variant chosen from position).
 const SHARED = new Set(['tree', 'bush', 'rock']);
 const SPRITE_BUILDS_PER_FRAME = 24;
+const LIGHT_SCALE = 4; // glows are drawn at a quarter of the canvas resolution (see drawLighting)
 const QUALITY = { high: 1, low: 0.6 };
 // Forge looks per level (index = level): X violet, XX crimson. Both get the same treatment:
 // `hot` is the bright tracer / lightning core, `dust` the sparkle colours around the gun (normal
@@ -111,6 +112,7 @@ export class Renderer {
     this.textW = new Map();
     this.forgeDetailFn = () => this.forgeDetail(); // bound once, passed to machineLabel each frame
     this.glowSprites = new Map();
+    this.lightScale = LIGHT_SCALE; // 1: blend every glow straight onto the canvas (the old way; perf compares)
     // the previous snapshot's entities by id, for drawing between snapshots
     this.prevP = new Map();
     this.prevZ = new Map();
@@ -2130,17 +2132,63 @@ export class Renderer {
     }
     for (const o of this.zombies.values()) if (o.type === 'burner' || o.flags & 1) lights.push([o.x, o.z, 3, '#ff8a3a', 0.3]);
     const vis = lights.filter(([x, z, r]) => Math.abs(x - this.cam.x) < this.canvas.width / u / 2 + r && Math.abs(z - this.cam.z) < this.canvas.height / u / 2 + r);
-    // warm additive glow (the vignette is a static CSS overlay, see #game::after)
-    c.globalCompositeOperation = 'lighter';
+    // warm additive glow (the vignette is a static CSS overlay, see #game::after). Glows are soft,
+    // so they add up on a layer at 1/LIGHT_SCALE resolution that is blended onto the screen once,
+    // over just the part they cover: a lit lab costs one blend, not a full-size blend per light.
+    if (this.lightScale <= 1) {
+      c.globalCompositeOperation = 'lighter';
+      for (const [x, z, r, col, a] of vis) {
+        if (a <= 0.26 && col === '#ffe8c0') continue;
+        const X = this.sx(x), Y = this.sy(z) - u * 0.5, R = r * u * 0.6;
+        c.globalAlpha = Math.min(1, a * this.glowStrength(x, z));
+        c.drawImage(this.glowSprite(col), X - R, Y - R, R * 2, R * 2);
+      }
+      c.globalAlpha = 1;
+      c.globalCompositeOperation = 'source-over';
+      this.flashes = this.flashes.filter((f) => !f.static);
+      return;
+    }
+    const q = this.lightScale, L = this.lightLayer(), g = L.getContext('2d');
+    const dirty = this.lightDirty;
+    if (dirty) g.clearRect(dirty[0], dirty[1], dirty[2] - dirty[0], dirty[3] - dirty[1]);
+    g.globalCompositeOperation = 'lighter';
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [x, z, r, col, a] of vis) {
       if (a <= 0.26 && col === '#ffe8c0') continue;
-      const X = this.sx(x), Y = this.sy(z) - u * 0.5, R = r * u * 0.6;
-      c.globalAlpha = Math.min(1, a * this.glowStrength(x, z));
-      c.drawImage(this.glowSprite(col), X - R, Y - R, R * 2, R * 2);
+      const X = this.sx(x) / q, Y = (this.sy(z) - u * 0.5) / q, R = (r * u * 0.6) / q;
+      g.globalAlpha = Math.min(1, a * this.glowStrength(x, z));
+      g.drawImage(this.glowSprite(col), X - R, Y - R, R * 2, R * 2);
+      x0 = Math.min(x0, X - R); y0 = Math.min(y0, Y - R); x1 = Math.max(x1, X + R); y1 = Math.max(y1, Y + R);
     }
-    c.globalAlpha = 1;
-    c.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    this.lightDirty = null;
+    if (x1 > x0) {
+      // whole layer pixels, clamped to the layer
+      const bx0 = Math.max(0, Math.floor(x0)), by0 = Math.max(0, Math.floor(y0));
+      const bx1 = Math.min(L.width, Math.ceil(x1)), by1 = Math.min(L.height, Math.ceil(y1));
+      if (bx1 > bx0 && by1 > by0) {
+        this.lightDirty = [bx0, by0, bx1, by1];
+        c.globalCompositeOperation = 'lighter';
+        c.imageSmoothingEnabled = true;
+        c.drawImage(L, bx0, by0, bx1 - bx0, by1 - by0, bx0 * q, by0 * q, (bx1 - bx0) * q, (by1 - by0) * q);
+        c.globalCompositeOperation = 'source-over';
+      }
+    }
     this.flashes = this.flashes.filter((f) => !f.static);
+  }
+
+  // the low-resolution layer the glows add up on, sized to the canvas
+  lightLayer() {
+    const q = this.lightScale, w = Math.ceil(this.canvas.width / q), h = Math.ceil(this.canvas.height / q);
+    let L = this.lightCv;
+    if (!L || L.width !== w || L.height !== h || L.q !== q) {
+      L = this.lightCv = document.createElement('canvas');
+      L.width = w;
+      L.height = h;
+      L.q = q;
+      this.lightDirty = null;
+    }
+    return L;
   }
 
   // Radial gradients are pre-rendered once into small sprites and stretched,
