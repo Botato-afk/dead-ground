@@ -14,6 +14,7 @@ export const FARM_MODULES = {
     ],
     build(m) {
       m.building(0, 0, 16, 12, { gaps: { s: [[7, 3]], n: [[3, 2]], e: [[5, 2]] }, color: '#d8b48a', floor: '#a0764c' });
+      m.solid(3, 2, 2, 1, { kind: 'console', h: 1 }); // the ham radio's desk (clear of every cell around the slot's corner)
       m.slot(['radio', 'station', 'dropoff'], 4, 4);
       m.slot(['defend'], 8, 7);
       m.slot(['pickup'], 2, 2);

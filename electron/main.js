@@ -5,9 +5,9 @@ const os = require('os');
 const relay = require('./relay');
 
 // Developer flags. Release builds (npm run dist → build.js --release) leave the harness code that
-// serves them (smoke, perf, trailer/finale, stress, crashtest) out of the bundle, so an installed
+// serves them (smoke, perf, finale, stress, crashtest) out of the bundle, so an installed
 // game given one of them would open a hidden window and wait forever for a harness that isn't there.
-const HARNESS_FLAGS = ['--smoke', '--perf', '--finale', '--trailer', '--stress', '--crashtest', '--vector', '--playtest', '--bigmap'];
+const HARNESS_FLAGS = ['--smoke', '--perf', '--finale', '--stress', '--crashtest', '--vector', '--playtest'];
 
 // Returns the command-line arguments this run should obey.
 // args: process.argv (flags may carry values, e.g. --stress=host, --crashtest=live)
@@ -24,7 +24,7 @@ const isFinale = argv.includes('--finale'); // records the end-of-story cutscene
 // crash-report test: --crashtest (sends nothing) or --crashtest=live (really sends two test reports)
 const crashArg = argv.find((a) => /^--crashtest(=|$)/.test(a));
 const crashTest = crashArg ? crashArg.split('=')[1] || 'stub' : null;
-const isTrailer = argv.includes('--trailer') || isFinale;
+const isTrailer = isFinale; // recording the finale: a frameless 1080p capture window
 // live co-op stress test: --stress=host or --stress=guest1..3 (see src/stresslive.js)
 const stressRole = (argv.find((a) => a.startsWith('--stress=')) || '').slice(9) || null;
 const isSmoke = argv.includes('--smoke') || isPerf || isTrailer || !!stressRole || !!crashTest; // perf, the trailer and stress run like a smoke test
@@ -149,7 +149,7 @@ ipcMain.handle('app:fullscreen', (_e, on) => {
   win.setFullScreen(next);
   return next;
 });
-ipcMain.handle('app:args', () => ({ smoke: isSmoke && !isPerf && !isTrailer && !stressRole && !crashTest, perf: isPerf, trailer: isTrailer, finale: isFinale, stress: stressRole, crashtest: crashTest, vector: argv.includes('--vector'), bigmap: argv.includes('--bigmap'), dev: isDev, playtest }));
+ipcMain.handle('app:args', () => ({ smoke: isSmoke && !isPerf && !isTrailer && !stressRole && !crashTest, perf: isPerf, finale: isFinale, stress: stressRole, crashtest: crashTest, vector: argv.includes('--vector'), dev: isDev, playtest }));
 
 // Smoke test: the renderer reports when it wants screenshots taken.
 ipcMain.handle('smoke:shot', async (_e, name) => {

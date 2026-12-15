@@ -2,19 +2,20 @@
 // its signature abilities without throwing.
 import { result, done, makeGame, tick } from './helpers.mjs';
 
+// each boss and its signature abilities, fought on the test farm's open farmland
 const BOSSES = [
-  [1, 'harvester', ['sweep', 'hook']],
-  [2, 'abomination', ['bile', 'devour']],
-  [1, 'general', ['barrage', 'rally', 'volley']],
-  [4, 'hivequeen', ['eggs']],
-  [5, 'patientzero', ['mirror', 'drain']],
+  ['harvester', ['sweep', 'hook']],
+  ['abomination', ['bile', 'devour']],
+  ['general', ['barrage', 'rally', 'volley']],
+  ['hivequeen', ['eggs']],
+  ['patientzero', ['mirror', 'drain']],
 ];
 
-for (const [mapId, type, signature] of BOSSES) {
-  const game = makeGame({ mapId, seed: 99, chars: ['brick', 'doc'], names: 'AB' });
+for (const [type, signature] of BOSSES) {
+  const game = makeGame({ seed: 99, chars: ['brick', 'doc'], names: 'AB' });
   game.calmT = 1e9; // no regular spawns; we control them
-  // fight in the open: on a map built from areas, the last start (Harvest Farm's farmland, not the woods)
-  const sp = game.world.areas.length ? game.world.spots.playerSpawn.at(-1) : game.world.spots.playerSpawn[0];
+  // fight in the open: the last start is the Farmstead's (farmland, not the woods)
+  const sp = game.world.spots.playerSpawn.at(-1);
   for (const p of game.players) [p.x, p.z] = [sp.x + p.id, sp.z];
   const boss = game.spawnZombie(type, sp.x + 9, sp.z, false);
   const used = {};

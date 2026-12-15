@@ -1,20 +1,23 @@
 // Focused checks for individual mechanics (forge levels, weapons, upgrades, downs).
-import { DT, check, done, makeGame, idle, tick } from './helpers.mjs';
+import { DT, check, done, makeGame, idle, tick, scripted } from './helpers.mjs';
+import { FARM_ID, findSlots } from '../dist/testkit.mjs';
 
+// FARM: the test farm (most checks); ZONE: the game's map (its forges, every kind of container)
+const FARM = FARM_ID, ZONE = 1;
 // a quiet game: no waves, one or two players standing at the spawn
-const quiet = (mapId, n = 1) => makeGame({ mapId, seed: 5, chars: ['volt', 'doc'].slice(0, n), names: (i) => 'P' + i, quiet: true });
+const quiet = (mapId = FARM, n = 1) => makeGame({ mapId, seed: 5, chars: ['volt', 'doc'].slice(0, n), names: (i) => 'P' + i, quiet: true });
 // play `seconds` with input(p, i) for every player (idle by default); returns the events
 const run = (g, seconds, input) => tick(g, { seconds, input });
 
-// 1) no forge on maps 1-2, upgrade machine everywhere
-for (let m = 1; m <= 5; m++) {
-  const g = quiet(m);
-  check(`map${m} machines`, (m <= 2 ? !g.world.spots.forge : !!g.world.spots.forge) && !!g.world.spots.boonshop);
+// 1) the map's machines: 2 forges and 3 Upgrade Machines (docs/progression-design.md)
+{
+  const { forges, shops } = quiet(ZONE).world.spots;
+  check('the map has 2 forges and 3 Upgrade Machines', forges.length === 2 && shops.length === 3, `${forges.length} forges, ${shops.length} machines`);
 }
 
 // 2) forge XX needs kills with the forged gun
 {
-  const g = quiet(3);
+  const g = quiet(ZONE);
   const p = g.players[0];
   const fs = g.world.spots.forge;
   p.x = fs.x;
@@ -43,7 +46,7 @@ for (let m = 1; m <= 5; m++) {
 // 2b) forge damage is a fixed multiplier (X x1.5, XX x2 of the unforged gun, any round), and
 // bosses take only half the bonus
 {
-  const g = quiet(3);
+  const g = quiet(ZONE);
   const p = g.players[0];
   const dmg = (lvl, rarity = 0) => g.wstat(p, g.makeWeapon('ar', lvl, rarity)).damage;
   const x = dmg(1) / dmg(0), xx = dmg(2) / dmg(0), xxLeg = dmg(2, 4) / dmg(0, 4);
@@ -62,7 +65,7 @@ for (let m = 1; m <= 5; m++) {
 
 // 2d) Storm Caller: 350 damage, 3 shots per reload at every forge level and rarity, one every 1.5 s
 {
-  const g = quiet(5);
+  const g = quiet(FARM);
   const p = g.players[0];
   const st = (lvl, r) => g.wstat(p, g.makeWeapon('tesla', lvl, r));
   const mags = [st(0, 0), st(1, 4), st(2, 4)].map((s) => s.mag);
@@ -72,7 +75,7 @@ for (let m = 1; m <= 5; m++) {
 
 // 2c) runners stay faster than walkers but never outrun a walking player
 {
-  const g = quiet(1);
+  const g = quiet(FARM);
   g.setThreat(40);
   const runner = g.spawnZombie('runner', 10, 10, false), walker = g.spawnZombie('walker', 10, 12, false);
   check('runner speed capped', runner.speed > walker.speed && runner.speed <= 5.4 * 0.9 + 1e-9, `runner ${runner.speed.toFixed(2)}, walker ${walker.speed.toFixed(2)}`);
@@ -80,7 +83,7 @@ for (let m = 1; m <= 5; m++) {
 
 // 3) grenade launcher lands near the cursor
 {
-  const g = quiet(1);
+  const g = quiet(FARM);
   const p = g.players[0];
   p.weapons[0] = g.makeWeapon('gl');
   const tx = p.x + 9, tz = p.z + 4;
@@ -91,7 +94,7 @@ for (let m = 1; m <= 5; m++) {
 
 // 4) plasma ray pierces with its own hit effect and no explosion
 {
-  const g = quiet(1);
+  const g = quiet(FARM);
   const p = g.players[0];
   p.weapons[0] = g.makeWeapon('raygun');
   const zs = [3, 4.5, 6].map((d) => g.spawnZombie('armored', p.x + d, p.z, false));
@@ -103,7 +106,7 @@ for (let m = 1; m <= 5; m++) {
 
 // 5) downed players don't bleed out: they crawl, and can hold E to give up
 {
-  const g = quiet(1, 2);
+  const g = quiet(FARM, 2);
   const [a, b] = g.players;
   g.hurtPlayer(a, 9999);
   run(g, 120);
@@ -128,7 +131,7 @@ for (let m = 1; m <= 5; m++) {
   const rars = Array.from({ length: 200 }, () => g.respawnGun().rarity);
   check('respawn guns are never Epic or Legendary', Math.max(...rars) <= 2 && rars.some((r) => r === 2), `max ${Math.max(...rars)}`);
   // an objective done brings the dead back at once
-  const s = makeGame({ mapId: 1, mode: 'story', seed: 5, chars: ['volt', 'doc'], names: (i) => 'P' + i });
+  const s = scripted({ seed: 5, chars: ['volt', 'doc'], names: (i) => 'P' + i }, [{ type: 'survive', time: 999, text: 'wait' }, { type: 'survive', time: 999, text: 'wait' }]);
   const [c] = s.players;
   s.hurtPlayer(c, 9999);
   s.giveUpPlayer(c);
@@ -138,7 +141,7 @@ for (let m = 1; m <= 5; m++) {
 
 // 6) the upgrade machine sells skill points, and the price rises
 {
-  const g = quiet(2);
+  const g = quiet(FARM);
   const p = g.players[0];
   const s = g.world.spots.boonshop;
   p.x = s.x;
@@ -154,7 +157,7 @@ for (let m = 1; m <= 5; m++) {
 
 // 7) walkers can hit a player who keeps moving past them
 {
-  const g = quiet(1);
+  const g = quiet(FARM);
   const p = g.players[0];
   const z = g.spawnZombie('walker', p.x + 1.5, p.z, false);
   let hurt = 0;
@@ -180,7 +183,7 @@ for (let m = 1; m <= 5; m++) {
 // 8) skill-web stats the sim applies (each node gets its own check when its sector is built;
 // these cover the shared plumbing: shields, damage taken, Last Stand, thorns, ability damage)
 {
-  const g = quiet(1, 2);
+  const g = quiet(FARM, 2);
   const [a, b] = g.players;
   a.mods.shield = 50;
   run(g, 1);
@@ -212,7 +215,7 @@ for (let m = 1; m <= 5; m++) {
   check('thorns hurt attackers', z.dead || z.hp < hp0);
   // ability damage scales Volt's chain lightning
   const dmgWith = (bonus) => {
-    const g2 = quiet(1);
+    const g2 = quiet(FARM);
     const p = g2.players[0];
     p.mods.abilityDmg = bonus;
     const t = g2.spawnZombie('juggernaut', p.x + 4, p.z, false);
@@ -255,10 +258,11 @@ for (let m = 1; m <= 5; m++) {
   check('Mags carries +25% reserve', g.wstat(m, m.weapons[0]).reserve === Math.round(g.wstat(a, a.weapons[0]).reserve * 1.25));
 }
 
-// 9b) the upgrade machine is well away from the forge
-for (let m = 3; m <= 5; m++) {
-  const { forge, boonshop } = quiet(m).world.spots;
-  check(`map${m} machines apart`, Math.hypot(forge.x - boonshop.x, forge.z - boonshop.z) > 15);
+// 9b) the Upgrade Machines are well away from the forges
+{
+  const { forges, shops } = quiet(ZONE).world.spots;
+  const near = Math.min(...forges.flatMap((f) => shops.map((s) => Math.hypot(f.x - s.x, f.z - s.z))));
+  check('machines apart', near > 15, `closest ${near.toFixed(0)} m`);
 }
 
 // 9c) Brick builds a wall in each direction; a zombie with a wall between it and him hits the wall
@@ -297,7 +301,7 @@ for (let m = 3; m <= 5; m++) {
 
 // 10) weapon swaps: number keys pick a slot, and two quick swap presses in one tick cancel out
 {
-  const g = quiet(1);
+  const g = quiet(FARM);
   const p = g.players[0];
   p.weapons[1] = g.makeWeapon('smg');
   const press = (acts) => run(g, DT, (q) => idle(q, { acts }));
@@ -315,7 +319,7 @@ for (let m = 3; m <= 5; m++) {
 
 // 11) Burners set you on fire instead of exploding when they die
 {
-  const g = quiet(5);
+  const g = quiet(FARM);
   const p = g.players[0];
   const z = g.spawnZombie('burner', p.x + 1.2, p.z, false);
   z.state = 'move';
@@ -333,7 +337,7 @@ for (let m = 3; m <= 5; m++) {
 
 // 12) every level up: +5 max health and one skill point
 {
-  const g = quiet(1);
+  const g = quiet(FARM);
   const p = g.players[0];
   const hp0 = p.maxHp, r0 = p.rank, pts0 = p.webPts;
   g.gainXp(p, 5000);
@@ -344,15 +348,25 @@ for (let m = 3; m <= 5; m++) {
 
 // 13) rarity floors: minigun / storm caller Epic+, plasma ray / launcher Rare+
 {
-  const g = quiet(5);
+  const g = quiet(FARM);
   const guns = (r) => g.gunsFor(r);
   check('rarity floors', !guns(1).some((w) => ['gl', 'raygun', 'minigun', 'tesla'].includes(w)) && guns(2).includes('gl') && !guns(2).includes('tesla') && guns(3).includes('minigun') && guns(3).includes('tesla'));
 }
 
-// 14) story steps are the run's objectives (map 2: brute after the calm, timed substations,
-// souls, horde defend, boss gated to threat 6)
+// 14) objective steps (the old Downtown story on the map's Downtown and Subway: a brute after the
+// calm, timed substations, souls, horde defend, a boss gated to threat 6)
 {
-  const g = makeGame({ mapId: 2, mode: 'story', seed: 5, chars: ['volt'], names: 'P' });
+  const g = scripted({ mapId: ZONE, seed: 5, chars: ['volt'], names: 'P' }, (g) => {
+    const [subA, subB] = findSlots(g.world, 'substation');
+    return [
+      { type: 'boss', zombie: 'brute', spot: 'plaza', afterCalm: true, drop: { item: 'keycard', label: 'Keycard' }, text: 'A Brute has the keycard.' },
+      { type: 'activate', spots: [subA, subB], hold: 5, timeLimit: 40, label: 'Restore power', text: 'Restore power at both substations.' },
+      { type: 'souls', spot: 'subway', radius: 7, count: 15, text: 'Feed the bio-lock.' },
+      { type: 'defend', spot: 'subway', radius: 6, time: 45, horde: true, text: 'Hold the subway entrance.' },
+      { type: 'boss', zombie: 'abomination', spot: 'plaza', threat: 6, text: 'Kill the Abomination.' },
+      { type: 'extract', spot: { tag: 'extract', area: 'subway' }, radius: 4, text: 'Get to the bunker.' },
+    ];
+  });
   const p = g.players[0];
   check('an after-calm step waits for the calm', g.ss.waiting && g.calmT > 0 && !g.zombies.some((z) => z.type === 'brute'));
   check('nothing spawns during the calm', (run(g, g.calmT - 0.5), g.zombies.length === 0));
@@ -410,7 +424,7 @@ for (let m = 3; m <= 5; m++) {
 // 15) containers can be searched from every open side (walls still block)
 {
   let open = 0, bad = [];
-  for (let m = 1; m <= 5; m++) {
+  for (const m of [ZONE]) {
     const g = quiet(m);
     const p = g.players[0];
     const { W, grid } = g.world;
@@ -429,7 +443,7 @@ for (let m = 3; m <= 5; m++) {
   }
   check('containers searchable from every open side', open > 100 && !bad.length, `${open} sides, unreachable: ${bad.slice(0, 5).join(' ')}`);
   // and not through a wall: a player on the far side of a building wall can't reach in
-  const g = quiet(1);
+  const g = quiet(FARM);
   const { W, grid } = g.world;
   let through = 0;
   for (const c of g.containers) {
@@ -450,7 +464,9 @@ for (let m = 3; m <= 5; m++) {
 {
   // two players, so one going down doesn't end the game
   const story = (mapId) => {
-    const g = makeGame({ mapId, mode: 'story', seed: 5, chars: ['volt', 'doc'], names: 'PQ' });
+    // two placeholder steps: the test swaps in the one it checks, and there's a step after it
+    const wait = { type: 'survive', time: 999, text: 'wait' };
+    const g = scripted({ mapId, seed: 5, chars: ['volt', 'doc'], names: 'PQ' }, [wait, { ...wait }]);
     g.players[1].x = 3;
     g.players[1].z = 3;
     for (const z of [...g.zombies]) g.removeZombie(z);
@@ -462,7 +478,7 @@ for (let m = 3; m <= 5; m++) {
     g.beginStep();
   };
   // escort
-  let g = story(2);
+  let g = story(ZONE); // Downtown's plaza to the Subway
   let p = g.players[0];
   setStep(g, { type: 'escort', from: 'plaza', to: 'subway', speed: 1.6, radius: 4.5, text: 'e' });
   p.x = 5;
@@ -479,7 +495,7 @@ for (let m = 3; m <= 5; m++) {
   }
   check('escort drone reaches the destination', g.step.type !== 'escort', `${n} ticks`);
   // deliver
-  g = story(1);
+  g = story(FARM);
   p = g.players[0];
   setStep(g, { type: 'deliver', item: 'fuel', label: 'Fuel Can', from: 'barn', to: 'radio', radius: 3, text: 'd' });
   const fuel = () => g.pickups.find((k) => k.item === 'fuel');
@@ -502,7 +518,7 @@ for (let m = 3; m <= 5; m++) {
   run(g, 0.1);
   check('deliver: done in the zone', g.stepIdx > at);
   // hunt
-  g = story(1);
+  g = story(FARM);
   p = g.players[0];
   setStep(g, { type: 'hunt', zombie: 'runner', count: 3, text: 'h' });
   g.damageZombie(g.spawnZombie('walker', p.x + 3, p.z, false), 1e9, p.id, 'bullet');
@@ -515,7 +531,7 @@ for (let m = 3; m <= 5; m++) {
 
 // 17) grenades cap at 3 plus web bonuses; Doc's field: one radius, and its burn grows with the round
 {
-  const g = quiet(1);
+  const g = quiet(FARM);
   const p = g.players[0];
   check('grenades cap at 3', g.maxGrenades(p) === 3);
   p.mods.maxGrenades = 1;
@@ -566,7 +582,7 @@ for (let m = 3; m <= 5; m++) {
 
 // 18) zombie damage grows with the threat (bosses keep theirs)
 {
-  const g = quiet(1);
+  const g = quiet(FARM);
   g.setThreat(1);
   const a = g.spawnZombie('walker', 10, 10, false);
   g.setThreat(11);

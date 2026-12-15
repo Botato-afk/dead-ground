@@ -1,14 +1,16 @@
 // Co-op stress test: what a team of 4 runs into. Downs, revives (alone and together), giving up,
 // respawns, team wipes, players leaving at awkward moments, every ability at once, bosses, the
 // shared machines, bad network input, and the cost of a 4-player tick and its snapshot.
-import { MAPS, mulberry32, cullSnapshot } from '../dist/sim.mjs';
+import { mulberry32, cullSnapshot, FARM_ID } from '../dist/testkit.mjs';
 import { DT, CHARS, checker, done, makeGame, idle, tick, nearestZombie, pct, avg } from './helpers.mjs';
 
 // seeded so the bots make the same choices every run
 const botRng = mulberry32(4242);
 const check = checker('  ');
 
-const team = (mapId, opts = {}) => makeGame({ mapId, mode: opts.mode, seed: opts.seed || 7, chars: opts.chars || CHARS.slice(0, 4), names: (i) => 'P' + i });
+// FARM: the test farm; ZONE: the game's map (the forges, and the heavy, crowded tests)
+const FARM = FARM_ID, ZONE = 1;
+const team = (mapId, opts = {}) => makeGame({ mapId, seed: opts.seed || 7, chars: opts.chars || CHARS.slice(0, 4), names: (i) => 'P' + i });
 
 // a teammate that fights, uses its ability when it can, and runs to revive anyone down
 function bot(g, p) {
@@ -35,7 +37,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 
 // ------------------------------------------------------------ downs and revives
 {
-  const g = team(1);
+  const g = team(FARM);
   step(g, 30, (g, p) => idle(p));
   const [a, b] = g.players;
   b.x = a.x + 1;
@@ -58,7 +60,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 
 {
   // Doc revives twice as fast
-  const g = team(1, { chars: ['doc', 'brick', 'rook', 'volt'] });
+  const g = team(FARM, { chars: ['doc', 'brick', 'rook', 'volt'] });
   step(g, 30, (g, p) => idle(p));
   const [doc, x] = g.players;
   x.x = doc.x + 1;
@@ -76,7 +78,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 
 {
   // two teammates on the same revive: one letting go must not wipe the other's progress
-  const g = team(1);
+  const g = team(FARM);
   step(g, 30, (g, p) => idle(p));
   const [a, b, c] = g.players;
   for (const q of [b, c]) [q.x, q.z] = [a.x + (q === b ? 1 : -1), a.z];
@@ -98,7 +100,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 
 {
   // nobody comes: they wait (no bleed-out), give up, and come back within a minute with one gun
-  const g = team(1);
+  const g = team(FARM);
   step(g, 30, (g, p) => idle(p));
   const a = g.players[0];
   a.weapons[1] = g.makeWeapon('ar');
@@ -113,7 +115,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 
 {
   // the whole team goes down: a loss the moment the last one falls, never before
-  const g = team(1);
+  const g = team(FARM);
   step(g, 30, (g, p) => idle(p));
   const P = g.players;
   for (let i = 0; i < 3; i++) g.hurtPlayer(P[i], 9999);
@@ -127,7 +129,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 
 {
   // one survivor revives the other three in turn, with zombies about
-  const g = team(2);
+  const g = team(FARM);
   step(g, 60, (g, p) => idle(p));
   const P = g.players;
   for (let i = 1; i < 4; i++) {
@@ -140,7 +142,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 
 // ------------------------------------------------------------ leaving at awkward moments
 {
-  const g = team(2);
+  const g = team(FARM);
   g.calmT = 0; // spawning starts now
   step(g, Math.ceil(20 / DT), bot, true);
   const leaver = g.players[3];
@@ -152,7 +154,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 }
 
 {
-  const g = team(1);
+  const g = team(FARM);
   step(g, 30, (g, p) => idle(p));
   const [a, b] = g.players;
   [b.x, b.z] = [a.x + 1, a.z];
@@ -177,7 +179,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 
 {
   // the only player standing leaves while the rest are down: that's a loss
-  const g = team(1);
+  const g = team(FARM);
   step(g, 30, (g, p) => idle(p));
   const P = g.players;
   for (let i = 1; i < 4; i++) g.hurtPlayer(P[i], 9999);
@@ -188,7 +190,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 
 {
   // everyone but one leaves: the last player plays on alone
-  const g = team(1);
+  const g = team(FARM);
   step(g, 30, (g, p) => idle(p));
   for (const id of [1, 2, 3]) g.removePlayer(id);
   step(g, Math.ceil(10 / DT), bot, true);
@@ -197,7 +199,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 
 {
   // the forge's owner leaves: the forge frees up for everyone else
-  const g = team(3, { mode: 'story' });
+  const g = team(ZONE);
   step(g, 30, (g, p) => idle(p));
   const fs = g.world.spots.forge;
   const [a, b] = g.players;
@@ -216,7 +218,7 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 
 {
   // the Mystery Box user leaves mid-spin
-  const g = team(1);
+  const g = team(FARM);
   step(g, 30, (g, p) => idle(p));
   const a = g.players[0];
   g.openBox(a);
@@ -232,9 +234,10 @@ const finite = (g) => g.players.every((p) => Number.isFinite(p.x) && Number.isFi
 
 // ------------------------------------------------------------ everything at once
 for (const chars of [CHARS.slice(0, 4), CHARS.slice(2, 6)]) {
-  const g = team(5, { chars });
-  g.setThreat(9.999); // threat 10 on the next ticks: endless brings Patient Zero
+  const g = team(ZONE, { chars });
+  g.setThreat(10);
   g.calmT = 0;
+  g.spawnBossNear('patientzero');
   let maxWalls = 0, maxTurrets = 0, threw = null;
   const per = (kind) => Math.max(0, ...g.players.map((p) => g.structs.filter((st) => st.owner === p.id && st.kind === kind).length));
   try {
@@ -264,7 +267,7 @@ for (const chars of [CHARS.slice(0, 4), CHARS.slice(2, 6)]) {
 {
   // Mags: each bag restocks one teammate who is short on ammo, then it's used up; a teammate with
   // full ammo standing on one leaves it for someone who needs it
-  const g = team(1, { chars: ['mags', 'brick', 'doc', 'rook'] });
+  const g = team(FARM, { chars: ['mags', 'brick', 'doc', 'rook'] });
   step(g, 30, (g, p) => idle(p));
   const [m, short, full] = g.players;
   m.abilityCd = 0;
@@ -283,10 +286,11 @@ for (const chars of [CHARS.slice(0, 4), CHARS.slice(2, 6)]) {
 }
 
 // ------------------------------------------------------------ bosses with a full team
-for (const m of MAPS) {
-  const g = team(m.id, { mode: 'endless', seed: m.id });
-  g.setThreat(4.999); // threat 5 on the next ticks: endless brings the map's boss
+for (const [i, type] of ['harvester', 'abomination', 'general', 'hivequeen', 'patientzero'].entries()) {
+  const g = team(FARM, { seed: i + 1 });
+  g.setThreat(5);
   g.calmT = 0;
+  g.spawnBossNear(type);
   let threw = null, sawBoss = false;
   try {
     for (let s = 0; s < 90 * 60 && !g.result; s++) {
@@ -297,13 +301,13 @@ for (const m of MAPS) {
     threw = e;
   }
   const boss = g.zombies.find((z) => z.boss);
-  check(`map ${m.id} boss vs 4 players for 90 s`, !threw && sawBoss && finite(g), threw ? threw.message : boss ? `boss at ${Math.round((boss.hp / boss.maxHp) * 100)}%` : 'boss beaten');
+  check(`${type} vs 4 players for 90 s`, !threw && sawBoss && finite(g), threw ? threw.message : boss ? `boss at ${Math.round((boss.hp / boss.maxHp) * 100)}%` : 'boss beaten');
 }
 
 {
   // more players, more zombies at once, coming faster
-  const solo = makeGame({ seed: 3, unlockedMap: 1 });
-  const four = team(1, { seed: 3 });
+  const solo = makeGame({ seed: 3 });
+  const four = team(FARM, { seed: 3 });
   for (const g of [solo, four]) g.setThreat(4);
   check('4 players face a higher spawn cap than solo', four.spawnCap(1) > solo.spawnCap(1) * 1.5, `${solo.spawnCap(1)} solo, ${four.spawnCap(1)} with 4`);
   check('...and faster spawns', four.spawnGap() < solo.spawnGap() * 0.6, `${solo.spawnGap().toFixed(2)} s solo, ${four.spawnGap().toFixed(2)} s with 4`);
@@ -311,7 +315,7 @@ for (const m of MAPS) {
 
 // ------------------------------------------------------------ bad network input
 {
-  const g = team(2);
+  const g = team(FARM);
   step(g, 30, (g, p) => idle(p));
   const a = g.players[1];
   const junk = [
@@ -338,7 +342,7 @@ for (const m of MAPS) {
 
 // ------------------------------------------------------------ the zombies' path field
 {
-  const g = team(5, { seed: 4 });
+  const g = team(ZONE, { seed: 4 });
   step(g, 2, (g, p) => idle(p));
   check('the first path field is ready on the first tick', g.field.ready);
   const spots = g.world.spots.zspawn;
@@ -358,7 +362,7 @@ for (const m of MAPS) {
 
 // ------------------------------------------------------------ cost of a full 4-player game
 {
-  const g = team(5, { seed: 11 });
+  const g = team(ZONE, { seed: 11 });
   // threat 14 with the spawn cap full (a roaming pack that never ends)
   g.setThreat(14);
   g.calmT = 0;

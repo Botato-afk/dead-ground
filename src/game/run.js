@@ -14,8 +14,9 @@
 // sim runs the steps exactly as it runs story steps.
 import { ZOMBIES, PERKS } from '../data/zombies.js';
 import { MODULES } from '../data/modules/index.js';
-import { rollRarity } from '../data/weapons.js';
+import { rollRarity, lootLevel, lootLuck } from '../data/weapons.js';
 import { findSlots } from './modules.js';
+import { threatScale } from '../data/skills.js';
 
 export const RUN = {
   vote: 10, // seconds to vote; if nobody votes, the left offer
@@ -277,7 +278,9 @@ export function runStepDone(g) {
   }
   for (const r of offer.rewards) giveReward(g, r, tier);
   g.emit({ k: 'stepdone', i: g.stepIdx });
+  if (run.phase !== 'evac') addScore(g, 'objectives', SCORE.objective * tier, 'Objective');
   if (run.phase === 'evac') {
+    addScore(g, 'win', SCORE.win, 'Escaped');
     g.result = 'win';
     g.emit({ k: 'end', r: 'win' });
     return;
@@ -286,7 +289,10 @@ export function runStepDone(g) {
   if (run.phase === 'finale') {
     run.phase = 'overtime';
     g.emit({ k: 'msg', s: 'The way out is open', sub: 'Evacuate now, or stay and push your luck' });
-  } else if (run.phase === 'overtime') run.links++;
+  } else if (run.phase === 'overtime') {
+    run.links++;
+    g.emit({ k: 'mult', m: salvageMult(run) }); // called out on the HUD
+  }
   else run.n++;
   g.objectiveDone();
   g.step = null;
@@ -296,6 +302,30 @@ export function runStepDone(g) {
 
 export const salvageMult = (run) => RUN.mult[Math.min(run.links, RUN.mult.length - 1)];
 
+// ------------------------------------------------------------------ Salvage, the run's score
+// One team score, banked by every player as Salvage at the end (provisional; the economy gets
+// rethought later). Kills by the zombie's points, bosses and minibosses by theirs, objectives by
+// their area's tier, and getting out; each times the threat when it's earned (+10% a level) and
+// the overtime multiplier.
+export const SCORE = { kill: 1 / 20, boss: 1 / 5, objective: 60, win: 500 };
+export const SCORE_PARTS = ['kills', 'objectives', 'bosses', 'win'];
+
+export const newScore = () => ({ total: 0, parts: Object.fromEntries(SCORE_PARTS.map((k) => [k, { n: 0, s: 0 }])) });
+
+// add `base` Salvage to `part`, scaled; anything but a kill pops up on the HUD (`why` labels it)
+export function addScore(g, part, base, why) {
+  const v = base * threatScale(g.threat) * (g.run ? salvageMult(g.run) : 1);
+  const p = g.score.parts[part];
+  p.n++;
+  p.s += v;
+  g.score.total += v;
+  if (why) g.emit({ k: 'score', n: Math.round(v), why });
+  return v;
+}
+
+// for the snapshot: the total, then each part's count and Salvage, in SCORE_PARTS order
+export const scoreView = (g) => [Math.floor(g.score.total), ...SCORE_PARTS.flatMap((k) => [g.score.parts[k].n, Math.floor(g.score.parts[k].s)])];
+
 function giveReward(g, kind, tier) {
   const live = g.players.filter((p) => p.state !== 'dead');
   if (kind === 'point') {
@@ -304,10 +334,8 @@ function giveReward(g, kind, tier) {
   } else if (kind === 'weapons') {
     // a gun at each survivor's feet, rarer for harder areas and higher threat (at least Uncommon)
     for (const p of g.players.filter((q) => q.state === 'alive')) {
-      const rarity = rollRarity(g.rng, (tier - 1) * 0.5 + g.threat * 0.15, 1);
-      const pool = g.gunsFor(rarity);
-      if (!pool.length) continue;
-      const wid = g.rng.pick(pool);
+      const rarity = rollRarity(g.rng, lootLuck(tier, g.threat), 1);
+      const wid = g.pickGun(rarity, lootLevel(tier, g.threat));
       g.pickups.push({ id: g.nextId++, x: p.x, z: p.z, fx: p.x, fz: p.z, kind: 'weapon', wid, rarity, t: 150 });
     }
     g.emit({ k: 'note', p: -1, s: 'A weapon cache drops for everyone' });
@@ -348,8 +376,5 @@ export function runView(g) {
   const run = g.run;
   return { ph: run.phase, n: run.n, ot: run.links, om: salvageMult(run), fb: ZOMBIES[run.final.zombie].name, fz: run.final.zombie };
 }
-
-// Salvage multiplier a run ends with: a team that falls in overtime loses its last link
-export const endMult = (rn, win) => RUN.mult[Math.max(0, Math.min(rn.ot - (win || rn.ph !== 'overtime' ? 0 : 1), RUN.mult.length - 1))];
 
 export const areaName = (g, key) => (areaOf(g, key) || {}).name || '';

@@ -1,10 +1,10 @@
 // Module system: modules build inside their footprint with their slots on free cells in every
 // orientation, the ported farm's areas offer 3+ slots per role, slot queries pick at random with
 // filters, missing slots fail loudly, and a rearranged farm is still a valid, winnable world.
-import { Game, MAPS, MODULES, AREAS, createWorld, checkWorld, findSlots, getMap } from '../dist/sim.mjs';
-import { DT, check, done, tick, nearestZombie } from './helpers.mjs';
+import { Game, MAPS, MODULES, AREAS, createWorld, checkWorld, findSlots, getMap, FARM_ID } from '../dist/testkit.mjs';
+import { DT, check, done, tick, nearestZombie, makeGame } from './helpers.mjs';
 
-const farm = getMap(1);
+const farm = getMap(FARM_ID); // the test farm: the game's Woods and Farmstead areas
 const theme = farm.theme;
 
 // ------------------------------------------------------------ every module, every orientation
@@ -63,13 +63,13 @@ for (const [key, def] of Object.entries(MODULES)) {
   check('farm: one region per area, with its theme, covering the map', regionsOk && covered === world.W * world.H, `${world.regions.length} regions, ${covered} / ${world.W * world.H} cells`);
   const nb = world.areas.map((a) => `${a.key}->${a.neighbours.join('+')}`).join(' ');
   check('farm: neighbour graph from map data', nb === 'woods->farmstead farmstead->woods', nb);
-  // the story's own names: one slot each, so the station the renderer draws is the one the sim picks
+  // named places: one slot each, so an objective naming one always means the same spot
   const single = ['radio', 'barn', 'helipad'].map((t) => findSlots(world, t).length);
-  check('farm: story places (radio, barn, helipad) are one slot each, radio parts six', single.every((n) => n === 1) && findSlots(world, 'part').length === 6, `${single.join('/')} + ${findSlots(world, 'part').length} parts`);
-  // its share of the nine-area map's economy (docs/progression-design.md), and no debris doors
+  check('farm: named places (radio, barn, helipad) are one slot each, radio parts six', single.every((n) => n === 1) && findSlots(world, 'part').length === 6, `${single.join('/')} + ${findSlots(world, 'part').length} parts`);
+  // its share of the nine-area map's economy (docs/progression-design.md); debris doors are gone
   const want = { perk: 1, box: 1, playerSpawn: 10, shops: 1, forges: 0 };
-  const econ = Object.entries(want).every(([k, n]) => world.spots[k].length === n) && world.spots.loot.length >= 18 && world.doors.length === 0;
-  check('farm: its economy (1 perk, 1 box, 10 spawns, 1 Upgrade Machine), 18+ loot, no debris doors', econ, Object.keys(want).map((k) => `${k} ${world.spots[k].length}`).join(', ') + `, loot ${world.spots.loot.length}, doors ${world.doors.length}`);
+  const econ = Object.entries(want).every(([k, n]) => world.spots[k].length === n) && world.spots.loot.length >= 18 && world.doors === undefined;
+  check('farm: its economy (1 perk, 1 box, 10 spawns, 1 Upgrade Machine), 18+ loot, no debris doors', econ, Object.keys(want).map((k) => `${k} ${world.spots[k].length}`).join(', ') + `, loot ${world.spots.loot.length}`);
 }
 
 // ------------------------------------------------------------ slot queries
@@ -80,14 +80,14 @@ for (const [key, def] of Object.entries(MODULES)) {
   const add = (m, s) => m.set(`${s.x},${s.z}`, s);
   let woodsOnly = true;
   for (let seed = 1; seed <= 30; seed++) {
-    const g = new Game({ mapId: 1, mode: 'endless', seed, players });
+    const g = new Game({ mapId: FARM_ID, mode: 'sandbox', seed, players });
     add(seen, g.pickSlot({ tag: 'pickup', area: 'farmstead' }));
     add(barn, g.pickSlot({ tag: 'pickup', module: 'barn' }));
     if (g.pickSlot({ tag: 'defend', area: 'woods' }).area !== 'woods') woodsOnly = false;
   }
   const barnOnly = [...barn.values()].every((s) => s.module === 'barn');
   check('slot queries: a random pick among the matches, filtered by area and module', seen.size >= 4 && [...seen.values()].every((s) => s.area === 'farmstead') && barnOnly && barn.size === 2 && woodsOnly, `${seen.size} farmstead pickups seen, ${barn.size} barn pickups`);
-  const g = new Game({ mapId: 1, mode: 'endless', seed: 1, players });
+  const g = new Game({ mapId: FARM_ID, mode: 'sandbox', seed: 1, players });
   const used = new Set([findSlots(g.world, 'station')[0]]);
   const s = g.pickSlot('station', used);
   check('slot queries: picks skip slots already used', s && !used.has(s));
@@ -98,20 +98,21 @@ for (const [key, def] of Object.entries(MODULES)) {
     err = e.message;
   }
   check('slot queries: no match throws instead of falling back to the spawn', /no slot matches/.test(err), err);
-  const broken = { ...farm, story: { ...farm.story, steps: [{ type: 'defend', spot: 'nowhere', radius: 4, time: 5, text: '' }] } };
+  const lost = makeGame({ seed: 1 });
+  lost.story = { steps: [{ type: 'defend', spot: 'nowhere', radius: 4, time: 5, text: '' }] };
   err = '';
   try {
-    new Game({ map: broken, mode: 'story', seed: 1, players });
+    lost.startStep(0);
   } catch (e) {
     err = e.message;
   }
-  check('a story naming a missing place fails when the game starts', /tag 'nowhere'/.test(err), err);
+  check('an objective naming a missing place fails when it starts', /tag 'nowhere'/.test(err), err);
 }
 
 // ------------------------------------------------------------ the farm, rearranged
-// The same areas placed differently still make a valid world, and the story is still won.
-function playStory(map, seed) {
-  const g = new Game({ map, mode: 'story', seed, players: [{ id: 0, name: 'Bot', skill: 'brick' }] });
+// The same areas placed differently still make a valid world, and a run on it is still won.
+function playRun(map, seed) {
+  const g = new Game({ map, mode: 'run', seed, players: [{ id: 0, name: 'Bot', skill: 'brick' }] });
   const p = g.players[0];
   p.weapons[0] = g.makeWeapon('minigun', true);
   tick(g, {
@@ -121,6 +122,11 @@ function playStory(map, seed) {
       p.invuln = 99;
       g.curWeapon(p).reserve = 999;
       const input = { mx: 0, mz: 0, ax: p.x + 1, az: p.z, fire: false, use: false, acts: {} };
+      // votes: evac as soon as it's offered, else the first offer (sent 1-based, as the client does)
+      if (g.run.vote) {
+        const evac = g.run.vote.offers.findIndex((o) => o.slot === 'evac');
+        input.acts.vote = 1 + Math.max(0, evac);
+      }
       const [z] = nearestZombie(g, p, 25);
       if (z) Object.assign(input, { ax: z.x, az: z.z, fire: true });
       const o = g.objectiveView();
@@ -141,8 +147,8 @@ const layouts = {
 for (const [name, layout] of Object.entries(layouts)) {
   const map = { ...farm, ...layout };
   const problems = checkWorld(createWorld(map, { raw: true }));
-  const g = playStory(map, 7);
-  check(`rearranged farm (${name}): valid world, story won`, problems.length === 0 && g.result === 'win', problems.slice(0, 3).join('; ') || `result=${g.result} step=${g.stepIdx} simT=${g.time.toFixed(0)}s`);
+  const g = playRun(map, 7);
+  check(`rearranged farm (${name}): valid world, run won`, problems.length === 0 && g.result === 'win', problems.slice(0, 3).join('; ') || `result=${g.result} step=${g.stepIdx} simT=${g.time.toFixed(0)}s`);
 }
 
 // every area in the registry is used by some map (nothing orphaned)

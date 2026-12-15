@@ -3,6 +3,8 @@
 import { Renderer } from './render/renderer.js';
 import { createWorld, getMap, ZTYPES } from './game/sim.js';
 
+const MZ = 132; // the Farmstead's top edge is at z 144: this puts the view around its farmhouse
+
 export class MenuBackdrop {
   // quality: the renderer's quality mode for the graphics setting (see gfx.js)
   constructor(el, quality) {
@@ -22,6 +24,7 @@ export class MenuBackdrop {
     this.running = true;
     this.el.style.display = 'block';
     if (!this.renderer) {
+      // the map's Farmstead, where runs start (its farmhouse and helipad); MZ shifts the old view there
       const map = getMap(1);
       this.world = createWorld(map);
       this.renderer = new Renderer(this.el);
@@ -30,7 +33,7 @@ export class MenuBackdrop {
       this.renderer.loadWorld(this.world, map);
       this.zeds = [];
       for (let i = 0; i < 7; i++) {
-        this.zeds.push({ id: i + 1, x: 40 + Math.random() * 20, z: 52 + Math.random() * 14, a: Math.random() * 6, t: Math.random() * 10 });
+        this.zeds.push({ id: i + 1, x: 40 + Math.random() * 20, z: MZ + 52 + Math.random() * 14, a: Math.random() * 6, t: Math.random() * 10 });
       }
     }
     this.last = performance.now();
@@ -53,16 +56,16 @@ export class MenuBackdrop {
     const r = this.renderer;
     this.time = (this.time || 0) + dt;
     r.cam.x = 46 + Math.sin(this.time * 0.05) * 14;
-    r.cam.z = 52 + Math.cos(this.time * 0.04) * 8;
+    r.cam.z = MZ + 52 + Math.cos(this.time * 0.04) * 8;
     for (const z of this.zeds) {
       z.t += dt;
       if (Math.sin(z.t * 0.3 + z.id) > 0.6) z.a += dt * 0.8;
       z.x = Math.max(32, Math.min(64, z.x + Math.cos(z.a) * dt * 0.9));
-      z.z = Math.max(50, Math.min(70, z.z + Math.sin(z.a) * dt * 0.9));
-      if (z.x <= 32 || z.x >= 64 || z.z <= 50 || z.z >= 70) z.a += Math.PI * 0.7;
+      z.z = Math.max(MZ + 50, Math.min(MZ + 70, z.z + Math.sin(z.a) * dt * 0.9));
+      if (z.x <= 32 || z.x >= 64 || z.z <= MZ + 50 || z.z >= MZ + 70) z.a += Math.PI * 0.7;
     }
     const snap = {
-      P: [], I: [], S: [], H: [], R: [], D: [], BS: [], PW: [0, 0],
+      P: [], I: [], S: [], H: [], R: [], BS: [], PW: [0, 0],
       Z: this.zeds.map((z) => [z.id, z.id % 3 === 0 ? ZTYPES.indexOf('runner') : 0, z.x, z.z, z.a, 1, 1, 0, 0]),
       C: this.world.spots.loot.map(() => [1, 0]),
       B: [0, 'idle', '', 0, -1, 0],

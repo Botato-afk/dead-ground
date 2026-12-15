@@ -1,7 +1,7 @@
 // One check per built skill-web node: does it do what its text says? Every check's name starts
 // with the node's name (test/webtest.mjs fails a built node that has none here).
 import { DT, check, done, makeGame, idle, tick } from './helpers.mjs';
-import { WEB, playerSpeed } from '../dist/sim.mjs';
+import { WEB, playerSpeed } from '../dist/testkit.mjs';
 
 // node name -> id, for the behaviour nodes (stat minors are covered by webtest's stat checks)
 const BY_NAME = new Map([...WEB.NODES.values()].filter((n) => n.fx).map((n) => [n.name, n.id]));

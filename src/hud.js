@@ -32,6 +32,7 @@ export class Hud {
     root.innerHTML = `
       <div class="obj card"><div class="obj-title"></div><div class="obj-text"></div><div class="obj-prog"></div></div>
       <div class="round"><div class="round-label">THREAT</div><div class="round-num"></div><div class="round-sub"></div></div>
+      <div class="salvage"><div class="salv-label">SALVAGE</div><div class="salv-num"></div><div class="salv-mult"></div><div class="salv-pops"></div></div>
       <div class="minimap-wrap"><canvas class="minimap" width="200" height="200"></canvas></div>
       <div class="bosses"></div>
       <div class="powerups"></div>
@@ -64,6 +65,7 @@ export class Hud {
     this.el = {
       objTitle: q('.obj-title'), objText: q('.obj-text'), objProg: q('.obj-prog'),
       roundNum: q('.round-num'), roundSub: q('.round-sub'), minimap: q('.minimap'),
+      salvage: q('.salvage'), salvNum: q('.salv-num'), salvMult: q('.salv-mult'), salvPops: q('.salv-pops'),
       bosses: q('.bosses'), powerups: q('.powerups'), team: q('.team'),
       msg: q('.msg'), msgMain: q('.msg-main'), msgSub: q('.msg-sub'), notes: q('.notes'),
       prompt: q('.prompt'), promptText: q('.prompt-text'), promptBar: q('.prompt-bar'), promptFill: q('.prompt-bar div'),
@@ -83,6 +85,7 @@ export class Hud {
     this.hurtT = 0;
     this.popT = 0;
     this.popSum = 0;
+    this.salvShown = 0; // the Salvage counter rolls up to the real total
     this.cache = {};
     this.bars = {}; // smoothed progress bars, see bar()
     this.showScore = false;
@@ -300,7 +303,14 @@ export class Hud {
           this.message('A horde is on the move', '', 2.5);
           break;
         case 'stepdone':
-          this.note('Objective complete! +250');
+          this.note('Objective complete!');
+          break;
+        case 'score':
+          this.salvPop(`+${e.n.toLocaleString()} ${e.why}`);
+          break;
+        case 'mult':
+          this.salvPop(`×${e.m} Salvage!`, true);
+          restartAnim(this.el.salvMult, 'pulse');
           break;
         case 'hurt':
           if (e.p === localId) this.hurtT = 1;
@@ -318,6 +328,16 @@ export class Hud {
     }
   }
 
+  // a Salvage pop-up under the counter: rises and fades (big: a multiplier callout)
+  salvPop(text, big = false) {
+    const d = document.createElement('div');
+    d.className = 'salv-pop' + (big ? ' big' : '');
+    d.textContent = text;
+    this.el.salvPops.appendChild(d);
+    while (this.el.salvPops.children.length > 4) this.el.salvPops.firstChild.remove();
+    setTimeout(() => d.remove(), 2400);
+  }
+
   update(snap, me, dt, mouse) {
     const el = this.el;
     el.crosshair.style.transform = `translate(${mouse.x}px, ${mouse.y}px)`;
@@ -332,7 +352,15 @@ export class Hud {
     if (this.msgT <= 0) el.msg.classList.remove('show');
 
     const o = snap.O;
-    this.set('objTitle', el.objTitle, o.ar ? `${o.ar} · ${runStage(snap.rn, o)}` : o.n ? `${this.map.name} · Quest ${o.i + 1}/${o.n}` : `${this.map.name} · Endless`);
+    this.set('objTitle', el.objTitle, o.ar ? `${o.ar} · ${runStage(snap.rn, o)}` : this.map.name);
+    // Salvage, the run's score: a rolling counter, and the overtime multiplier once it's above 1
+    el.salvage.hidden = !snap.SC;
+    if (snap.SC) {
+      const total = snap.SC[0];
+      this.salvShown = total < this.salvShown ? total : this.salvShown + Math.max(1, (total - this.salvShown) * Math.min(1, dt * 6));
+      this.set('salv', el.salvNum, Math.min(total, Math.round(this.salvShown)).toLocaleString());
+      this.set('salvMult', el.salvMult, snap.rn && snap.rn.om > 1 ? '×' + snap.rn.om : '');
+    }
     this.updateVote(snap.V, me);
     this.set('objText', el.objText, o.text);
     this.set('objProg', el.objProg, o.prog);

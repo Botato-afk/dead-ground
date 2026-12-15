@@ -1,20 +1,21 @@
-// Engine on a big map (build step 1 of docs/progression-design.md), on the harness's 230 x 240 m
-// test world of four maps: the path field stays near the players and as cheap as on a 128 m map,
-// zombies beyond it still come, snapshots for guests are culled by distance and stay in budget,
-// and themes are looked up and blended per region.
+// Engine on a big map (build step 1 of docs/progression-design.md), on the game's 216 m map of nine
+// areas: the path field stays near the players and as cheap as on a 128 m map, zombies beyond it
+// still come, snapshots for guests are culled by distance and stay in budget, and themes are
+// looked up and blended per area. Empty test maps stand in where a test needs open ground.
 import {
-  Game, getMap, createWorld, registerBigWorld, mulberry32, FlowField, FIELD_RANGE,
+  Game, getMap, createWorld, mulberry32, FlowField, FIELD_RANGE, FARM_ID, plainMap,
   cullSnapshot, expandSnapshot, outOfReach, CULL_R, themeWeights, themeAt, uniformTheme, BLEND,
 } from '../dist/testkit.mjs';
 import { CHARS, checker, done, idle, nearestZombie, pct, avg } from './helpers.mjs';
 
 const check = checker('  ');
 const DT = 1 / 60;
-const BIG = registerBigWorld();
+const BIG = 1; // the game's map
 const botRng = mulberry32(99);
 
-const game = (mapId, n = 4, seed = 5) => new Game({
-  mapId, mode: 'endless', seed, unlockedMap: 5,
+// map: an id, or a map definition (the empty test maps)
+const game = (map, n = 4, seed = 5) => new Game({
+  ...(typeof map === 'number' ? { mapId: map } : { map }), mode: 'sandbox', seed,
   players: CHARS.slice(0, n).map((skill, id) => ({ id, name: 'P' + id, skill })),
 });
 // a free cell near (x, z)
@@ -51,21 +52,21 @@ const run = (g, n, input = bot, each) => {
   }
 };
 
-// ------------------------------------------------------------ the test world
+// ------------------------------------------------------------ the map
 const map = getMap(BIG);
 const world = createWorld(map);
-check('the big test world builds', world.W >= 216 && world.H >= 216 && world.regions.length === 4, `${world.W} x ${world.H} m, ${world.solids.length} solids, ${world.spots.loot.length} containers`);
-check('createWorld passes regions through (empty when a map has none)', createWorld(getMap(2)).regions.length === 0);
-// a map built from areas (the farm, since the module system) gets one region per area
-const farm = createWorld(getMap(1));
+check('the nine-area map builds', world.W >= 216 && world.H >= 216 && world.regions.length === 9, `${world.W} x ${world.H} m, ${world.solids.length} solids, ${world.spots.loot.length} containers`);
+check('createWorld passes regions through (empty when a map has none)', createWorld(plainMap(64)).regions.length === 0);
+// a map built from areas gets one region per area
+const farm = createWorld(getMap(FARM_ID));
 check('a map built from areas gets a region per area', farm.regions.length === farm.areas.length && farm.areas.length >= 2, `${farm.regions.length} regions, ${farm.areas.length} areas`);
 
 // ------------------------------------------------------------ path field
 {
-  // the four players stand in the four corners' quarters: the worst case for a union of fields
+  // the four players stand in the four corner areas: the worst case for a union of fields
   const g = game(BIG);
-  const [q0, q1, q2, q3] = world.regions;
-  const spots = [q0, q1, q2, q3].map((r) => openNear(g.world, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2));
+  const corners = [0, 2, 6, 8].map((i) => world.regions[i]);
+  const spots = corners.map((r) => openNear(g.world, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2));
   g.players.forEach((p, i) => Object.assign(p, spots[i]));
   const f = new FlowField(g.world);
   f.begin(g.players, g.sgrid, FIELD_RANGE);
@@ -73,8 +74,8 @@ check('a map built from areas gets a region per area', farm.regions.length === f
   while (!f.run(3000)) slices++;
   const cells = f.dist.reduce((n, d) => n + (d < Infinity ? 1 : 0), 0);
   const ranged = f.dist.every((d) => d === Infinity || d <= FIELD_RANGE);
-  // today's biggest map with one player, unbounded, is the budget to stay near
-  const lab = game(5, 1);
+  // the old maps' biggest size (128 m) with one player, unbounded, is the budget to stay near
+  const lab = game(plainMap(128), 1);
   const full = new FlowField(lab.world);
   full.begin(lab.players, lab.sgrid);
   let fullSlices = 1;
@@ -84,7 +85,7 @@ check('a map built from areas gets a region per area', farm.regions.length === f
   let oneSlices = 1;
   while (!one.run(3000)) oneSlices++;
   check('the path field stops at its range', ranged, `range ${FIELD_RANGE}, ${cells} of ${g.world.W * g.world.H} cells reached by 4 spread players`);
-  check('one player\'s field rebuilds faster than a whole 128 m map\'s', oneSlices <= fullSlices, `${oneSlices} slices vs ${fullSlices} for Ground Zero`);
+  check('one player\'s field rebuilds faster than a whole 128 m map\'s', oneSlices <= fullSlices, `${oneSlices} slices vs ${fullSlices} for 128 m`);
   check('four players far apart stay within ~2x a whole 128 m map', slices <= fullSlices * 2.2, `${slices} slices`);
   const time = (fn) => {
     const t0 = performance.now();
@@ -93,18 +94,18 @@ check('a map built from areas gets a region per area', farm.regions.length === f
   };
   const ms = time(() => f.compute(g.players, g.sgrid, FIELD_RANGE)), fullMs = time(() => full.compute(lab.players, lab.sgrid));
   // (wall-clock is noisy on a busy machine; the slice counts above are the exact measure)
-  check('a 4-player rebuild on the big map costs about what a 128 m map\'s did', ms < fullMs * 3.5, `${ms.toFixed(2)} ms vs ${fullMs.toFixed(2)} ms for Ground Zero unbounded`);
+  check('a 4-player rebuild on the big map costs about what a 128 m map\'s did', ms < fullMs * 3.5, `${ms.toFixed(2)} ms vs ${fullMs.toFixed(2)} ms for 128 m unbounded`);
 }
 
 // ------------------------------------------------------------ zombies beyond the field, spawns
 {
-  const g = game(BIG, 1);
+  // an empty 216 m map: 100 m of clear ground north to south, so nothing but the field steers it
+  const g = game(plainMap(216), 1);
   g.setThreat(5);
   g.creep = 0;
   g.calmT = 1e9;
   const p = g.players[0];
-  // the open strip between the farm and the snow quarters: 100 m of clear ground north to south
-  const strip = world.regions[0].x1 - 7;
+  const strip = 108;
   Object.assign(p, openNear(g.world, strip, 112));
   run(g, 30, (g, p) => idle(p)); // the first field
   // a walker far outside the field walks straight at the player while it's out there
@@ -135,8 +136,8 @@ check('a map built from areas gets a region per area', farm.regions.length === f
 {
   // two pairs far apart, a big crowd around both, round 14
   const g = game(BIG, 4, 11);
-  const [q0, , , q3] = world.regions;
-  const a = openNear(g.world, q0.x0 + 50, q0.z0 + 50), b = openNear(g.world, q3.x0 + 60, q3.z0 + 60);
+  const q0 = world.regions[0], q8 = world.regions[8];
+  const a = openNear(g.world, q0.x0 + 40, q0.z0 + 40), b = openNear(g.world, q8.x0 + 36, q8.z0 + 36);
   g.players.forEach((p, i) => Object.assign(p, openNear(g.world, (i < 2 ? a : b).x + i, (i < 2 ? a : b).z)));
   // threat 14 with the spawn cap full (a roaming pack that never ends)
   g.setThreat(14);
@@ -171,17 +172,19 @@ check('a map built from areas gets a region per area', farm.regions.length === f
 
 // ------------------------------------------------------------ theme regions
 {
-  const [farm, snow] = world.regions;
+  // the Farmstead (south-west) and Downtown (south-middle): side by side, farm and city looks
+  const farm = world.regions[6], city = world.regions[7], fort = world.regions[2];
   const th = (x, z) => themeWeights(world, x, z);
   const w = (x, z, theme) => (th(x, z).find((e) => e[0] === theme) || [0, 0])[1];
-  const bx = farm.x1, mz = 60;
-  check('inside an area its theme is whole', w(40, 40, farm.theme) === 1 && themeAt(world, 170, 40) === snow.theme);
-  check('on a border the two themes are even', Math.abs(w(bx, mz, farm.theme) - 0.5) < 1e-9 && Math.abs(w(bx, mz, snow.theme) - 0.5) < 1e-9);
-  check('the blend is over by BLEND / 2 either side', w(bx - BLEND / 2, mz, farm.theme) === 1 && w(bx + BLEND / 2, mz, snow.theme) === 1 && w(bx - 1, mz, farm.theme) > 0.5);
-  check('the map border doesn\'t fade an area', w(0.2, 0.2, farm.theme) === 1 && w(world.W - 0.2, 0.3, snow.theme) === 1);
-  check('weights always sum to 1', [[bx, farm.z1], [3, 3], [bx + 1, farm.z1 - 1], [115, 118]].every(([x, z]) => Math.abs(th(x, z).reduce((s, e) => s + e[1], 0) - 1) < 1e-9));
-  check('a tile across a border is not uniform; one inside is', uniformTheme(world, bx - 8, 0, bx + 8, 16) === null && uniformTheme(world, 16, 16, 32, 32) === farm.theme);
-  const plain = createWorld(getMap(2));
+  const bx = farm.x1, mz = farm.z0 + 36;
+  check('the two areas have their own looks', farm.theme !== city.theme);
+  check('inside an area its theme is whole', w(36, mz, farm.theme) === 1 && themeAt(world, bx + 36, mz) === city.theme);
+  check('on a border the two themes are even', Math.abs(w(bx, mz, farm.theme) - 0.5) < 1e-9 && Math.abs(w(bx, mz, city.theme) - 0.5) < 1e-9);
+  check('the blend is over by BLEND / 2 either side', w(bx - BLEND / 2, mz, farm.theme) === 1 && w(bx + BLEND / 2, mz, city.theme) === 1 && w(bx - 1, mz, farm.theme) > 0.5);
+  check('the map border doesn\'t fade an area', w(0.2, world.H - 0.2, farm.theme) === 1 && w(world.W - 0.2, 0.3, fort.theme) === 1);
+  check('weights always sum to 1', [[bx, farm.z0], [3, farm.z0 + 3], [bx + 1, farm.z0 + 1], [115, 118]].every(([x, z]) => Math.abs(th(x, z).reduce((s, e) => s + e[1], 0) - 1) < 1e-9));
+  check('a tile across a border is not uniform; one inside is', uniformTheme(world, bx - 8, mz, bx + 8, mz + 16) === null && uniformTheme(world, 16, farm.z0 + 16, 32, farm.z0 + 32) === farm.theme);
+  const plain = createWorld(plainMap(64));
   check('a world without regions is its theme everywhere', themeAt(plain, 50, 50) === plain.theme && uniformTheme(plain, 0, 0, 16, 16) === plain.theme);
 }
 

@@ -1,9 +1,10 @@
 // Run mode (src/game/run.js): objectives drawn from area templates, the team vote, rewards, the
-// finale, overtime and evac. Map 1 (Farmstead + Woods & Graveyard) is the only map built from areas.
-import { RUN, REWARDS, makeObjective, areaAt, cullSnapshot } from '../dist/sim.mjs';
+// finale, overtime and evac. Most checks play the test farm (Farmstead + Woods & Graveyard); the
+// last ones, the game's nine-area map.
+import { RUN, REWARDS, makeObjective, areaAt, cullSnapshot, FARM_ID, SCORE, WEAPONS, LOOT, lootLevel, gunWeight, threatScale } from '../dist/testkit.mjs';
 import { check, done, makeGame, tick, idle } from './helpers.mjs';
 
-const runGame = (n = 1, seed = 7) => makeGame({ mapId: 1, mode: 'run', seed, chars: ['volt', 'doc', 'brick', 'rook'].slice(0, n), names: (i) => 'P' + i });
+const runGame = (n = 1, seed = 7, mapId = FARM_ID) => makeGame({ mapId, mode: 'run', seed, chars: ['volt', 'doc', 'brick', 'rook'].slice(0, n), names: (i) => 'P' + i });
 const inside = (a, s) => s.x >= a.x0 && s.x < a.x1 && s.z >= a.z0 && s.z < a.z1;
 // every place a step uses
 const placesOf = (st) => [st.spot, st.from, st.to, st.goto, ...(Array.isArray(st.spots) ? st.spots : [])].filter(Boolean);
@@ -209,6 +210,68 @@ const finish = (g) => {
   check('the boss waits for the calm to end', g.ss.waiting && !g.zombies.some((z) => z.type === 'harvester'));
   tick(g, { seconds: 16, keepAlive: true });
   check('...then tears out', g.zombies.some((z) => z.type === 'harvester'));
+}
+
+// ------------------------------------------------------------ the game's nine-area map
+{
+  const area = (g, key) => g.world.areas.find((a) => a.key === key);
+  const starts = new Set();
+  let ok = true, bad = '';
+  for (let seed = 1; seed <= 12; seed++) {
+    const g = runGame(1, seed, 1);
+    const here = g.run.area;
+    starts.add(here);
+    const by = Object.fromEntries(g.run.vote.offers.map((o) => [o.slot, o]));
+    const fine = area(g, here).tier === 1 && by.left.area === here && area(g, here).neighbours.includes(by.middle.area) && area(g, by.right.area).tier >= RUN.danger;
+    if (!fine) [ok, bad] = [false, `seed ${seed}: start ${here}, offers ${g.run.vote.offers.map((o) => o.slot + ' ' + o.area).join(', ')}`];
+  }
+  check('on the map: runs start in a tier 1 area; left stays, middle goes next door, right goes somewhere dangerous', ok, bad || [...starts].join(', '));
+  check('...and both outskirts get to be the start', starts.size === 2, [...starts].join(', '));
+}
+
+// ------------------------------------------------------------ loot: anything anywhere, rarer the safer
+{
+  const guns = Object.keys(WEAPONS).filter((w) => w !== 'pistol');
+  check('every gun can drop in the safest area at threat 1', guns.every((w) => gunWeight(w, lootLevel(1, 1)) > 0));
+  const a = gunWeight('minigun', lootLevel(1, 1)) / (WEAPONS.minigun.boxWeight || 1), b = gunWeight('minigun', lootLevel(4, 12)) / (WEAPONS.minigun.boxWeight || 1);
+  check('a tier 4 gun is rare in the outskirts and common at Ground Zero late', Math.abs(a - LOOT.step ** (4 - 1.25)) < 1e-9 && b === 1, `${a.toFixed(3)} vs ${b}`);
+  const g = runGame(1, 2, 1);
+  check('the danger tier is read from the area a container is in', g.tierAt(108, 108) === 4 && g.tierAt(36, 180) === 1);
+  // drawn guns: tier 4 shows up far more at L 7 than at L 1.25 (Epic rolls, where all of them can come)
+  const share = (L) => {
+    let n = 0;
+    for (let i = 0; i < 2000; i++) if (WEAPONS[g.pickGun(3, L)].tier === 4) n++;
+    return n / 2000;
+  };
+  const low = share(lootLevel(1, 1)), high = share(lootLevel(4, 12));
+  check('drawn guns follow the formula', low > 0 && high > low * 2.5, `tier 4 guns: ${(low * 100).toFixed(0)}% in the outskirts, ${(high * 100).toFixed(0)}% at Ground Zero late`);
+}
+
+// ------------------------------------------------------------ Salvage, the run's score
+{
+  const g = runGame(1, 9);
+  const [p] = g.players;
+  const ts = threatScale(g.threat);
+  const z = g.spawnZombie('walker', p.x + 3, p.z, false);
+  g.damageZombie(z, 1e9, p.id, 'bullet');
+  check('a kill scores its points / 20, times the threat', Math.abs(g.score.parts.kills.s - 60 * SCORE.kill * ts) < 1e-9, g.score.parts.kills.s.toFixed(2));
+  voteAll(g, 0);
+  const tier = area(g, g.step.area).tier, th = g.threat;
+  finish(g);
+  check('an objective scores 60 x its area\'s tier, times the threat', Math.abs(g.score.parts.objectives.s - SCORE.objective * tier * threatScale(th)) < 1e-9);
+  const ev = (g.drainEvents(), g.spawnZombie('brute', p.x + 3, p.z, false));
+  g.damageZombie(ev, 1e9, p.id, 'bullet');
+  const pops = g.drainEvents().filter((e) => e.k === 'score');
+  check('a boss kill is called out on the HUD', g.score.parts.bosses.n === 1 && pops.length === 1 && pops[0].why === 'Brute', JSON.stringify(pops));
+  const before = g.score.parts.kills.s;
+  g.run.links = 2; // two overtime links done
+  g.damageZombie(g.spawnZombie('walker', p.x + 3, p.z, false), 1e9, p.id, 'bullet');
+  check('overtime multiplies what is earned', Math.abs(g.score.parts.kills.s - before - 60 * SCORE.kill * threatScale(g.threat) * RUN.mult[2]) < 1e-9);
+  const sc = g.snapshot().SC;
+  check('the snapshot carries the total and each part', sc[0] === Math.floor(g.score.total) && sc.length === 9 && sc[1] === g.score.parts.kills.n, JSON.stringify(sc));
+  function area(g, key) {
+    return g.world.areas.find((a) => a.key === key);
+  }
 }
 
 done();

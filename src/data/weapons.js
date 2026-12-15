@@ -3,68 +3,68 @@
 // type: hitscan | pellets | projectile | flame | chain
 export const WEAPONS = {
   pistol: {
-    name: 'M9 Pistol', map: 1, type: 'hitscan', damage: 45, rate: 5, auto: false,
+    name: 'M9 Pistol', tier: 1, type: 'hitscan', damage: 45, rate: 5, auto: false,
     mag: 12, reserve: 96, reload: 1.2, spread: 0.02, range: 30, pierce: 1,
     ammoCost: 250, color: 0xffe08a, sound: 'pistol', len: 0.45, gunColor: 0x2a2a2a, boxWeight: 0,
   },
   revolver: {
-    name: 'Python .357', map: 1, type: 'hitscan', damage: 160, rate: 2.2, auto: false,
+    name: 'Python .357', tier: 1, type: 'hitscan', damage: 160, rate: 2.2, auto: false,
     mag: 6, reserve: 54, reload: 2.0, spread: 0.01, range: 36, pierce: 3,
     ammoCost: 500, color: 0xffd060, sound: 'revolver', len: 0.55, gunColor: 0x8a8a90, boxWeight: 8,
   },
   shotgun: {
-    name: 'Pump Shotgun', map: 1, type: 'pellets', damage: 38, pellets: 8, rate: 1.3, auto: false,
+    name: 'Pump Shotgun', tier: 1, type: 'pellets', damage: 38, pellets: 8, rate: 1.3, auto: false,
     mag: 6, reserve: 48, reload: 2.4, spread: 0.2, range: 13, pierce: 1,
     ammoCost: 600, color: 0xffb050, sound: 'shotgun', len: 0.85, gunColor: 0x5a3a22, boxWeight: 10,
   },
   smg: {
-    name: 'Viper SMG', map: 1, type: 'hitscan', damage: 32, rate: 12, auto: true,
+    name: 'Viper SMG', tier: 1, type: 'hitscan', damage: 32, rate: 12, auto: true,
     mag: 32, reserve: 224, reload: 1.7, spread: 0.06, range: 26, pierce: 1,
     ammoCost: 700, color: 0xfff0a0, sound: 'smg', len: 0.6, gunColor: 0x1e1e24, boxWeight: 10,
   },
   ar: {
-    name: 'Raider AR', map: 2, type: 'hitscan', damage: 52, rate: 9, auto: true,
+    name: 'Raider AR', tier: 2, type: 'hitscan', damage: 52, rate: 9, auto: true,
     mag: 30, reserve: 240, reload: 2.0, spread: 0.035, range: 38, pierce: 2,
     ammoCost: 900, color: 0xffe070, sound: 'rifle', len: 0.95, gunColor: 0x3a4030, boxWeight: 10,
   },
   gl: {
-    name: 'Thumper GL', map: 2, minRarity: 2, type: 'projectile', damage: 260, splash: 3.6, rate: 1.4, auto: false,
+    name: 'Thumper GL', tier: 2, minRarity: 2, type: 'projectile', damage: 260, splash: 3.6, rate: 1.4, auto: false,
     mag: 4, reserve: 28, reload: 2.6, spread: 0.01, range: 22, projSpeed: 22, proj: 'grenade', lob: true,
     ammoCost: 1000, color: 0xff9040, sound: 'thump', len: 0.8, gunColor: 0x4a5a3a, boxWeight: 8,
   },
   sniper: {
-    name: 'Longshot .50', map: 3, type: 'hitscan', damage: 250, rate: 1.1, auto: false,
+    name: 'Longshot .50', tier: 3, type: 'hitscan', damage: 250, rate: 1.1, auto: false,
     mag: 5, reserve: 40, reload: 2.8, spread: 0.0, range: 70, pierce: 8,
     ammoCost: 1000, color: 0xffffff, sound: 'sniper', len: 1.25, gunColor: 0x252a20, boxWeight: 7,
   },
   flamethrower: {
-    name: 'Inferno', map: 3, minRarity: 2, type: 'flame', damage: 22, burn: 30, rate: 20, auto: true,
+    name: 'Inferno', tier: 3, minRarity: 2, type: 'flame', damage: 22, burn: 30, rate: 20, auto: true,
     mag: 120, reserve: 480, reload: 3.0, spread: 0.35, range: 7.5,
     ammoCost: 1100, color: 0xff7020, sound: 'flame', len: 0.9, gunColor: 0x8a2a1a, boxWeight: 7,
   },
   lmg: {
-    name: 'Hailstorm LMG', map: 4, type: 'hitscan', damage: 62, rate: 11, auto: true,
+    name: 'Hailstorm LMG', tier: 3, type: 'hitscan', damage: 62, rate: 11, auto: true,
     mag: 100, reserve: 400, reload: 4.2, spread: 0.07, range: 40, pierce: 2, moveMult: 0.85,
     ammoCost: 1300, color: 0xffd080, sound: 'rifle', len: 1.15, gunColor: 0x2e3328, boxWeight: 7,
   },
   raygun: {
-    name: 'Plasma Ray', map: 4, minRarity: 2, type: 'projectile', damage: 185 / 1.26, // 185 at Rare, its lowest rarity
+    name: 'Plasma Ray', tier: 3, minRarity: 2, type: 'projectile', damage: 185 / 1.26, // 185 at Rare, its lowest rarity
     pierce: 3, rate: 3.2, auto: false,
     mag: 20, reserve: 160, reload: 2.2, spread: 0.01, range: 40, projSpeed: 40, proj: 'ray',
     ammoCost: 1500, color: 0x40ff60, sound: 'ray', len: 0.6, gunColor: 0xc0c8d0, boxWeight: 4,
   },
   tesla: {
-    name: 'Storm Caller', map: 5, minRarity: 3, type: 'chain', damage: 350, chain: 7, rate: 1 / 1.5, auto: false,
+    name: 'Storm Caller', tier: 4, minRarity: 3, type: 'chain', damage: 350, chain: 7, rate: 1 / 1.5, auto: false,
     mag: 3, fixedMag: true, reserve: 72, reload: 2.5, spread: 0, range: 18,
     ammoCost: 1800, color: 0x80c8ff, sound: 'zap', len: 0.9, gunColor: 0x4a5a7a, boxWeight: 3,
   },
   minigun: {
-    name: 'Ripper Minigun', map: 5, minRarity: 3, type: 'hitscan', damage: 58, rate: 24, auto: true,
+    name: 'Ripper Minigun', tier: 4, minRarity: 3, type: 'hitscan', damage: 58, rate: 24, auto: true,
     mag: 200, reserve: 600, reload: 5.0, spread: 0.09, range: 34, pierce: 2, moveMult: 0.7,
     ammoCost: 1800, color: 0xffc060, sound: 'smg', len: 1.2, gunColor: 0x3a3a3a, boxWeight: 4,
   },
   crossbow: {
-    name: 'Bolt Caster', map: 2, type: 'projectile', damage: 175, splash: 2.6, rate: 1.5, auto: false,
+    name: 'Bolt Caster', tier: 2, type: 'projectile', damage: 175, splash: 2.6, rate: 1.5, auto: false,
     mag: 3, reserve: 30, reload: 2.2, spread: 0, range: 34, projSpeed: 30, proj: 'bolt',
     ammoCost: 900, color: 0xff4040, sound: 'thump', len: 0.85, gunColor: 0x5a4030, boxWeight: 6,
   },
@@ -79,9 +79,15 @@ export const FORGE_DMG = [1, 1.5, 2];
 // Bosses and mini-bosses only take half the forge damage bonus: per-level factor applied to their hits
 export const FORGE_BOSS = FORGE_DMG.map((m) => (1 + (m - 1) * 0.5) / m);
 
-export function weaponsForMap(mapId) {
-  return Object.keys(WEAPONS).filter((k) => WEAPONS[k].map <= mapId);
-}
+// Loot (docs/progression-design.md): every gun can drop anywhere, rarer the safer the area.
+// A gun's `tier` is the danger tier it comes from (the old maps: farm 1, city 2, fort and snow 3,
+// lab 4). At loot level L = area tier + threat / threatDiv its weight is boxWeight x
+// step^(tier - L) when the tier is above L: one tier up 35% as often, two 12%, never zero. A roll's
+// rarity luck is (area tier - 1) x tierLuck + threat x threatLuck. Tuning knobs for the budget harness.
+export const LOOT = { step: 0.35, threatDiv: 4, tierLuck: 0.5, threatLuck: 0.15 };
+export const lootLevel = (tier, threat) => tier + threat / LOOT.threatDiv;
+export const lootLuck = (tier, threat) => (tier - 1) * LOOT.tierLuck + threat * LOOT.threatLuck;
+export const gunWeight = (id, L) => (WEAPONS[id].boxWeight || 1) * LOOT.step ** Math.max(0, WEAPONS[id].tier - L);
 
 // Loot rarity. Rolled when a weapon comes out of a container or the Mystery Box.
 export const RARITY = [

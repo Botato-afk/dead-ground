@@ -246,20 +246,12 @@ export class Renderer {
     for (const s of sp.perk) this.statics.push({ k: 'perk', x: s.x, z: s.z - 0.7, perk: s.perk });
     for (const s of sp.forges) this.statics.push({ k: 'forge', x: s.x, z: s.z - 0.8 });
     for (const s of sp.shops) this.statics.push({ k: 'shop', x: s.x, z: s.z - 0.7 });
-    const stationNames = new Set();
-    // a story's stations get a console; a run map's modules draw their own machines (generators, reactors …)
-    for (const st of map.story ? map.story.steps : []) if (st.type === 'activate') st.spots.forEach((n) => stationNames.add(n));
-    for (const n of stationNames) {
-      const s = sp.named[n] && sp.named[n][0];
-      if (s) this.statics.push({ k: 'station', x: s.x, z: s.z - 0.8, name: n });
-    }
     for (const d of world.decor) {
       if (d.kind === 'sign') this.statics.push({ k: 'sign', x: d.x, z: d.z, text: d.text });
       if (d.kind === 'scarecrow') this.statics.push({ k: 'scarecrow', x: d.x, z: d.z });
       if (d.kind === 'reeds') this.statics.push({ k: 'reeds', x: d.x, z: d.z });
       if (d.kind === 'canopy') this.statics.push({ k: 'canopy', x: d.x, z: d.z, w: d.w, d: d.d });
     }
-    this.doors = world.doors;
     this.lights = world.lights.map((l) => ({ ...l, color: S.hex(l.color) }));
     this.players = new Map();
     this.zombies = new Map();
@@ -620,7 +612,6 @@ export class Renderer {
     for (const s of this.statics) if (inView(s.x, s.z)) list.push([s.z + 0.5, 1, s]);
     const loot = this.world.spots.loot;
     for (let i = 0; i < loot.length; i++) if (inView(loot[i].x, loot[i].z)) list.push([loot[i].pz + 0.95, 2, i]);
-    for (const d of this.doors) if (!d.open && !snap.D.includes(d.id) && d.x + d.w > xMin && d.x < xMax && d.z + d.d > zMin && d.z < zMax) list.push([d.z + d.d, 9, d]);
     for (const o of this.players.values()) list.push([o.z, 3, o]);
     for (const o of this.zombies.values()) if (inView(o.x, o.z)) list.push([o.z, 4, o]);
     for (const o of this.dying) if (inView(o.x, o.z)) list.push([o.z - 0.3, 5, o]);
@@ -660,9 +651,6 @@ export class Renderer {
           break;
         case 8:
           this.drawBox(o, snap);
-          break;
-        case 9:
-          this.drawDoor(o);
           break;
       }
     }
@@ -1487,34 +1475,6 @@ export class Renderer {
     const lx = sp.kind === 'body' || sp.kind === 'toolbox' || sp.kind === 'car' ? this.sx(sp.x) : cx;
     if (full) S.drawSparkle(c, lx + u * 0.25, topY - u * 0.25 + Math.sin(t * 3 + i) * u * 0.08, u, t + i, sp.kind === 'chest' ? '#ffd860' : '#fff6c8');
     if (full) this.label(sp.x, sp.z, sp.kind === 'car' ? 1.6 : 2.4, CONTAINERS[sp.kind].name, '#fff2c8', 2.6, undefined, true);
-  }
-
-  drawDoor(d) {
-    const c = this.ctx, u = this.u;
-    const X = this.sx(d.x), Y = this.sy(d.z), W = d.w * u, D = d.d * u;
-    const sealed = d.cost >= 99999;
-    if (sealed) {
-      S.drawBlock(c, X, Y, W, D, u * 1.3, '#7a828c', '#5a6068', u, 0.1);
-      c.strokeStyle = 'rgba(30,30,40,0.6)';
-      c.lineWidth = u * 0.06;
-      for (let x = X + u * 0.25; x < X + W; x += u * 0.4) {
-        c.beginPath();
-        c.moveTo(x, Y - u * 1.2);
-        c.lineTo(x, Y + D - u * 0.1);
-        c.stroke();
-      }
-    } else {
-      for (let k = 0; k < 6; k++) {
-        const px = X + W / 2 + Math.sin(d.id * 3 + k * 1.7) * W * 0.3, py = Y + D / 2 - k * u * 0.15;
-        c.save();
-        c.translate(px, py);
-        c.rotate(Math.sin(k * 2.1 + d.id) * 0.6);
-        S.rr(c, -u * 0.7, -u * 0.12, u * 1.4, u * 0.24, u * 0.08);
-        S.fillStroke(c, k % 2 ? '#9a6a3e' : '#7a5230', OUT, u * 0.04);
-        c.restore();
-      }
-    }
-    this.label(d.x + d.w / 2, d.z + d.d / 2, 2.2, sealed ? d.label : `${d.label} · ${d.cost}`, sealed ? '#c8d4e0' : '#ffd890', 4);
   }
 
   drawBox(bs, snap) {
@@ -2556,9 +2516,6 @@ export class Renderer {
         break;
       case 'sbreak':
         this.burst(e.x, e.z, 0.6, 30, ['#a87a4a', '#7a5230', '#6a6a6a'], 5, 0.8, 0.14, { g: 10, up: 1, spread: 2 });
-        break;
-      case 'door':
-        this.burst(e.x, e.z, 0.6, 40, ['#a89a8a', '#7a6a5a'], 4, 1.1, 0.3, { up: 1, drag: 1.5, grow: 1.5, spread: 2 });
         break;
       case 'loot': {
         const col = e.r >= 0 ? S.rarityColor(e.r) : '#fff2c0';

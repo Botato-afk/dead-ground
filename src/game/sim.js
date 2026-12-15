@@ -1,14 +1,14 @@
 // Authoritative game simulation. Runs on the host (or in solo play) and produces
 // snapshots that the renderer / remote clients consume. No DOM or three.js here.
-import { WEAPONS, weaponStats, weaponsForMap, FORGE, FORGE2, FORGE_DMG, FORGE_BOSS, RARITY, rollRarity } from '../data/weapons.js';
+import { WEAPONS, weaponStats, FORGE, FORGE2, FORGE_DMG, FORGE_BOSS, RARITY, rollRarity, lootLevel, lootLuck, gunWeight } from '../data/weapons.js';
 import { ZOMBIES, POWERUPS, PERKS } from '../data/zombies.js';
 import { MAPS, getMap } from '../data/maps.js';
 import { SKILLS, xpForLevel, threatScale } from '../data/skills.js';
 import { NODES, ROOT_ID, NODE_INDEX, blockReason, modsFor } from '../data/web.js';
 import { CONTAINERS, RESTOCK_CHANCE } from '../data/loot.js';
 import { createWorld } from './mapgen.js';
-import { findSlots, stepQueries, queryLabel, checkWorld } from './modules.js';
-import { startRun, updateRun, castVote, runStepDone, voteView, runView, areaAt, areaName } from './run.js';
+import { findSlots, queryLabel, checkWorld } from './modules.js';
+import { startRun, updateRun, castVote, runStepDone, voteView, runView, areaAt, areaName, newScore, addScore, scoreView, SCORE } from './run.js';
 import { FlowField } from './flowfield.js';
 import { mulberry32 } from './rng.js';
 import { moveCircle, cellBlocked, bulletBlocked, circleBlocked, rayGrid, hasLOS, rayCircle, wallCells, clearPath, aimClamp, lobVelocity } from './physics.js';
@@ -16,7 +16,9 @@ import { moveCircle, cellBlocked, bulletBlocked, circleBlocked, rayGrid, hasLOS,
 export { MAPS, getMap, createWorld, mulberry32, findSlots, checkWorld };
 export { MODULES } from '../data/modules/index.js';
 export { AREAS } from '../data/areas.js';
-export { RUN, REWARDS, makeObjective, areaAt } from './run.js';
+export { RUN, REWARDS, makeObjective, areaAt, SCORE, SCORE_PARTS } from './run.js';
+export { WEAPONS, LOOT, lootLevel, lootLuck, gunWeight } from '../data/weapons.js';
+export { threatScale } from '../data/skills.js';
 export * as WEB from '../data/web.js';
 export { SKILLS, SKILL_IDS } from '../data/skills.js';
 export { quickPickOffer, laneOf, botPick, autoAllocate } from './webfx.js'; // level-up cards (client and bots)
@@ -43,7 +45,7 @@ const TEAM_XP = { base: 0.25, full: 12, fade: 48 };
 //   respawn      seconds a player who gave up waits, at most (an objective done brings them back sooner)
 //   giveUp       seconds a downed player holds E to give up
 export const THREAT = {
-  start: 1, step: 1, creep: 0.25, creepEndless: 0.6,
+  start: 1, step: 1, creep: 0.25,
   calm: 15, firstCalm: 8, ambient: 0.75, roam: [75, 120], pack: 0.35,
   respawn: 60, giveUp: 2,
 };
@@ -187,10 +189,12 @@ export function stepMovement(world, sgrid, p, input, dt, speed) {
 }
 
 export class Game {
-  // map: a map definition to play instead of map `mapId` (tests build variants of a map)
-  constructor({ mapId, map, mode = 'story', seed = 1, players, unlockedMap = mapId }) {
+  // map: a map definition to play instead of map `mapId` (tests build variants of a map).
+  // mode: 'run' (the game: src/game/run.js), or 'sandbox' for tests and harnesses: no objectives,
+  // no bosses but the ones a test spawns, the threat wherever the test puts it.
+  constructor({ mapId = 1, map, mode = 'run', seed = 1, players }) {
+    if (mode !== 'run' && mode !== 'sandbox') throw new Error(`unknown mode '${mode}'`);
     this.map = map || getMap(mapId);
-    mapId = this.map.id;
     this.mode = mode;
     this.seed = seed;
     this.rng = mulberry32(seed);
@@ -209,10 +213,10 @@ export class Game {
     this.hazards = [];
     this.strikes = [];
     this.events = [];
-    this.weaponPool = weaponsForMap(mode === 'endless' ? Math.max(unlockedMap, mapId) : mapId).filter((w) => w !== 'pistol');
+    this.weaponPool = Object.keys(WEAPONS).filter((w) => w !== 'pistol'); // anything can drop anywhere (see LOOT)
     this.threat = THREAT.start;
     this.threatStep = Math.floor(this.threat); // the last whole level reached (onThreatStep)
-    this.creep = mode === 'endless' ? THREAT.creepEndless : THREAT.creep;
+    this.creep = THREAT.creep;
     this.calmT = THREAT.firstCalm;
     this.objN = 0; // objectives done, what "once per objective" counts
     this.spawnT = 0;
@@ -225,24 +229,21 @@ export class Game {
     this.result = null;
     this.stepsDone = 0;
     this.totalKills = 0;
+    this.score = newScore(); // Salvage, the run's score (run.js)
     this.forgeJob = null; // gun in a forge: { pid, w, t, at } (t counts down; 0 = ready to collect; at: which forge)
     this.box = { spot: 0, state: 'idle', t: 0, user: -1, wid: '', rarity: 0, uses: 0, movesAt: this.rng.int(...BOX_MOVES) };
     if (this.world.spots.box.length) this.box.spot = this.rng.int(0, this.world.spots.box.length - 1);
     players.forEach((pp, i) => this.addPlayer(pp, i));
     this.containers = this.world.spots.loot.map((s, i) => ({ id: i, x: s.x, z: s.z, box: s.box, kind: s.kind, full: true, prog: 0 }));
-    // story mode follows the map's story; a run (src/game/run.js) builds its steps as it goes
+    // a run (src/game/run.js) builds its objective steps as it goes
     if (mode === 'run' && !this.world.areas.length) throw new Error(`${this.map.name} has no areas to run`);
-    this.story = mode === 'story' ? this.map.story : mode === 'run' ? { steps: [] } : null;
+    this.story = mode === 'run' ? { steps: [] } : null;
     this.run = null;
-    // every place the story asks for must exist before the run starts
-    if (mode === 'story') for (const st of this.story.steps) for (const q of stepQueries(st)) if (!findSlots(this.world, q).length) this.missingSlot(q);
     this.stepIdx = -1;
     this.step = null;
     this.ss = null;
-    if (mode === 'story') this.startStep(0);
     if (mode === 'run') startRun(this);
-    const sub = mode === 'story' ? this.story.steps[0].text : mode === 'run' ? 'Vote for your first objective' : 'Survive as long as you can.';
-    this.emit({ k: 'msg', s: mode === 'endless' ? this.map.name + ' — Endless' : this.map.name, sub });
+    this.emit({ k: 'msg', s: this.map.name, sub: mode === 'run' ? 'Vote for your first objective' : 'Sandbox' });
   }
 
   get n() {
@@ -339,9 +340,23 @@ export class Game {
     }
   }
 
-  // guns in this map's pool that can come in `rarity` (some only exist at Rare / Epic and up)
+  // guns that can come in `rarity` (some only exist at Rare / Epic and up)
   gunsFor(rarity) {
     return this.weaponPool.filter((w) => (WEAPONS[w].minRarity || 0) <= rarity);
+  }
+
+  // a gun of `rarity` drawn by the loot formula at loot level L (weapons.js LOOT); skip(w) leaves
+  // guns out while any others remain
+  pickGun(rarity, L, skip) {
+    let pool = this.gunsFor(rarity);
+    if (skip && pool.some((w) => !skip(w))) pool = pool.filter((w) => !skip(w));
+    return pool.length ? this.rng.weighted(pool, (w) => gunWeight(w, L)) : 'pistol';
+  }
+
+  // the danger tier of the area at (x, z): 1 where there are no areas (test maps)
+  tierAt(x, z) {
+    const a = this.world.areas.length ? areaAt(this.world, x, z) : null;
+    return (a && a.tier) || 1;
   }
 
   makeWeapon(id, forged = 0, rarity = 0) {
@@ -694,12 +709,11 @@ export class Game {
     return true;
   }
 
-  // a random gun for a respawn: rarity grows with the threat but stops at Rare
+  // a random gun for a respawn, from the loot formula anchored to the outskirts (tier 1): rarity grows
+  // with the threat but stops at Rare, so dying never rerolls you into a better gun than you'd find
   respawnGun() {
     const rarity = Math.min(2, rollRarity(this.rng, this.threat * 0.1));
-    const pool = this.gunsFor(rarity);
-    const wid = pool.length ? this.rng.weighted(pool, (w) => WEAPONS[w].boxWeight || 1) : 'pistol';
-    return this.makeWeapon(wid, 0, rarity);
+    return this.makeWeapon(this.pickGun(rarity, lootLevel(1, this.threat)), 0, rarity);
   }
 
   // ------------------------------------------------------------ player update
@@ -1281,6 +1295,9 @@ export class Game {
     // a run's hunt only counts kills in its area
     if (this.step && this.step.type === 'hunt' && !ss.waiting && z.type === this.step.zombie && ss.got < ss.need && (!this.run || (areaAt(this.world, z.x, z.z) || {}).key === this.step.area)) ss.got++;
     if (kind === 'devour') return;
+    // Salvage: bosses and minibosses are called out, kills just add up
+    if (z.boss || z.mini) addScore(this, 'bosses', z.def.points * SCORE.boss, z.def.name);
+    else addScore(this, 'kills', z.def.points * SCORE.kill);
     // XP: killer gets full, teammates a share (bosses: everyone gets full)
     const xp = Math.round(z.def.points / 5);
     for (const q of this.players) {
@@ -2447,25 +2464,7 @@ export class Game {
         prog: () => wall.prog || 0,
       };
     }
-    // doors
-    for (const d of this.world.doors) {
-      if (d.open) continue;
-      const nx = Math.max(d.x, Math.min(d.x + d.w, p.x)), nz = Math.max(d.z, Math.min(d.z + d.d, p.z));
-      if (dist2(p.x, p.z, nx, nz) < 1.6 * 1.6) {
-        if (d.cost >= 99999) return { text: d.label };
-        return { cost: d.cost, text: '[E] ' + d.label + ' — ' + d.cost, act: () => this.openDoor(d.id) };
-      }
-    }
     return null;
-  }
-
-  openDoor(id) {
-    const d = this.world.doors[id];
-    if (!d || d.open) return;
-    d.open = true;
-    for (let z = d.z; z < d.z + d.d; z++) for (let x = d.x; x < d.x + d.w; x++) this.world.grid[z * this.world.W + x] = 0;
-    this.emit({ k: 'door', id, x: d.x + d.w / 2, z: d.z + d.d / 2 });
-    this.fieldT = 0;
   }
 
   giveWeapon(p, wid, rarity = 0) {
@@ -2629,10 +2628,11 @@ export class Game {
         return;
       }
       const u = this.playerById(b.user);
-      // rarity first: guns with a minimum rarity only turn up on rolls that high
-      b.rarity = rollRarity(this.rng, 1 + this.threat * 0.06, 1);
-      const pool = this.weaponPool.filter((w) => (WEAPONS[w].minRarity || 0) <= b.rarity && !(u && u.weapons.some((x) => x && x.id === w)));
-      b.wid = this.rng.weighted(pool.length ? pool : this.gunsFor(b.rarity), (w) => WEAPONS[w].boxWeight || 1);
+      // rarity first: guns with a minimum rarity only turn up on rolls that high. The box is the loot
+      // formula with a bonus of 1 luck, and never offers a gun its user already has
+      const bs = this.world.spots.box[b.spot], tier = bs ? this.tierAt(bs.x, bs.z) : 1;
+      b.rarity = rollRarity(this.rng, 1 + lootLuck(tier, this.threat), 1);
+      b.wid = this.pickGun(b.rarity, lootLevel(tier, this.threat), (w) => !!u && u.weapons.some((x) => x && x.id === w));
       b.state = 'offer';
       b.t = 10;
     } else if (b.state === 'offer') {
@@ -2696,8 +2696,9 @@ export class Game {
     const base = { id: this.nextId++, x, z, fx: c.x, fz: c.z };
     let rarity = -1;
     if (roll === 'weapon') {
-      rarity = rollRarity(this.rng, def.luck + this.threat * 0.06, def.minRarity || 0);
-      const wid = this.rng.weighted(this.gunsFor(rarity), (w) => (WEAPONS[w].map === this.map.id ? 3 : 1));
+      const tier = this.tierAt(c.x, c.z);
+      rarity = rollRarity(this.rng, def.luck + lootLuck(tier, this.threat), def.minRarity || 0);
+      const wid = this.pickGun(rarity, lootLevel(tier, this.threat));
       this.pickups.push({ ...base, kind: 'weapon', wid, rarity, t: 150 });
     } else if (roll === 'cash') {
       this.pickups.push({ ...base, kind: 'cash', amount: 100 + this.rng.int(0, 4) * 50, t: 60 });
@@ -2809,17 +2810,12 @@ export class Game {
     this.threatStep = Math.floor(t);
   }
 
-  // each whole threat level: some searched containers restock, grenades, a fresh powerup allowance;
-  // endless brings its bosses on the 5th levels and minibosses on every 3rd from 6
+  // each whole threat level: some searched containers restock, grenades, a fresh powerup allowance
   onThreatStep() {
     const t = this.threatStep;
     this.powerupsThisStep = 0;
     for (const c of this.containers) if (!c.full && this.rng() < RESTOCK_CHANCE) c.full = true;
     for (const p of this.players) this.addGrenades(p, 2);
-    if (this.mode === 'endless') {
-      if (t % 5 === 0) this.spawnBossNear(this.map.boss);
-      else if (t % 3 === 0 && t >= 6) this.spawnBossNear(this.map.miniboss || 'brute');
-    }
     this.emit({ k: 'threat', t });
   }
 
@@ -2936,7 +2932,6 @@ export class Game {
     let hp;
     if (def.fixedHp) {
       hp = def.hp * (1 + 0.75 * (n - 1));
-      if (this.mode === 'endless') hp *= 0.6 + 0.08 * this.threat;
     } else if (def.egg || def.clone) {
       hp = def.hp * (1 + 0.5 * (n - 1)) * (1 + 0.05 * this.threat);
     } else {
@@ -3916,7 +3911,6 @@ export class Game {
     const step = this.step;
     const ss = (this.ss = { t: 0 });
     const at = (q) => this.pickSlot(q);
-    for (const d of step.openDoors || []) this.openDoor(d);
     if (step.type === 'collect') {
       const cands = Array.isArray(step.spots) ? step.spots : this.rng.shuffle([...findSlots(this.world, step.spots)]);
       if (!cands.length) this.missingSlot(step.spots);
@@ -4217,7 +4211,7 @@ export class Game {
       t: r2(this.time),
       th: Math.floor(this.threat * 10) / 10,
       // run mode: its state, and the vote while one is open
-      ...(this.run ? { rn: runView(this), ...(this.run.vote ? { V: voteView(this) } : {}) } : {}),
+      ...(this.run ? { rn: runView(this), SC: scoreView(this), ...(this.run.vote ? { V: voteView(this) } : {}) } : {}),
       P: this.players.map((p) => ({
         id: p.id, n: p.name, c: p.char, x: r2(p.x), z: r2(p.z), a: r2(p.ang), hp: Math.ceil(p.hp), mh: p.maxHp,
         s: STATE_CODE[p.state], w: p.weapons.map((w) => (w ? [w.id, w.forged || 0, w.mag, w.reserve, w.rarity || 0, this.wstat(p, w).mag, w.fkills || 0] : null)), cw: p.cur,
@@ -4241,7 +4235,6 @@ export class Game {
       })),
       I: this.pickups.map((k) => [k.id, k.kind, r2(k.x), r2(k.z), k.wid || k.pw || k.item || '', k.rarity || 0]),
       C: this.containers.map((c) => [c.full ? 1 : 0, r2(c.prog)]),
-      D: this.world.doors.filter((d) => d.open).map((d) => d.id),
       B: [this.box.spot, this.box.state, this.box.wid, r2(this.box.t), this.box.user, this.box.rarity],
       // gun in the forge: [weapon id, forge level it comes out at, rarity, progress 0-1, owner id]
       F: this.forgeJob && [this.forgeJob.w.id, this.forgeJob.w.forged, this.forgeJob.w.rarity, r2(1 - this.forgeJob.t / FORGE.time), this.forgeJob.pid],

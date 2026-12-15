@@ -3,12 +3,12 @@
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { WEB, SKILLS, SKILL_IDS, quickPickOffer, laneOf } from '../dist/sim.mjs';
+import { WEB, SKILLS, SKILL_IDS, quickPickOffer, laneOf } from '../dist/testkit.mjs';
 import { check, done } from './helpers.mjs';
 
 const { NODES, ADJ, BIG, BUILT, ROOT_ID, NODE_IDS, NODE_INDEX, blockReason, takeable, sumMods, isBuilt } = WEB;
 const nodes = [...NODES.values()];
-const simSrc = readFileSync(new URL('../dist/sim.mjs', import.meta.url), 'utf8');
+const simSrc = readFileSync(new URL('../dist/testkit.mjs', import.meta.url), 'utf8');
 
 // ---------- shape
 check('325 nodes', nodes.length === 325, `${nodes.length}`);

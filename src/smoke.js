@@ -1,16 +1,23 @@
 // Automated smoke test, only runs when Electron is launched with --smoke.
-// Plays every map briefly with a bot, takes screenshots, and exercises networking.
+// Plays a run briefly in five areas of the map (one or two per tier) with a bot, takes
+// screenshots, and exercises networking.
 import { Game, autoAllocate, WEB, cullSnapshot } from './game/sim.js';
-import { registerBigWorld, BIG_ID } from './harness/bigworld.js';
-import { MAPS, getMap } from './data/maps.js';
 import { Net, PROTOCOL } from './net.js';
 import { resolveBinds } from './keybinds.js';
 import { Input } from './input.js';
 import { GFX } from './gfx.js';
 import { defaultProfile } from './profile.js';
 import { hasVulgar, checkReport, sendReport, reportPayload } from './bugreport.js';
-import { wait, shot, checker, nearestZombie } from './harness/util.mjs';
+import { wait, shot, checker, nearestZombie, openIn } from './harness/util.mjs';
 
+// the areas the bot plays in, safest first: each one's id is the old map number its checks came from
+const STOPS = [
+  { id: 1, key: 'farmstead', gun: 'smg' },
+  { id: 2, key: 'downtown', gun: 'shotgun' },
+  { id: 3, key: 'fort', gun: 'ar' },
+  { id: 4, key: 'whiteout', gun: 'sniper' },
+  { id: 5, key: 'groundzero', gun: 'raygun' },
+];
 function botInput(game, pid, t) {
   const p = game.players.find((q) => q.id === pid);
   const [best, bd] = nearestZombie(game, p);
@@ -34,7 +41,6 @@ export async function runSmoke(app) {
   app.reportError = (e) => report.errors.push(String((e && (e.stack || e.message)) || e));
   const check = checker(report);
   try {
-    app.profile.unlocked = 5;
     await wait(600);
     await shot('00-main');
     app.go('solo');
@@ -136,15 +142,17 @@ export async function runSmoke(app) {
     app.bugCount();
     await wait(200);
     await shot('02c-bugs');
-    // the end-of-story cutscene: its lobby button only shows once map 5's story is beaten,
-    // then it plays and can be skipped
-    const completed = app.profile.completed;
+    // the lobby: the map's nine areas by tier, and the seed box
     app.openLobby('solo');
+    check('lobby-shows-the-map', document.querySelectorAll('#run-map .run-area').length === 9 && !!document.getElementById('lobby-seed'));
+    // the finale cutscene: its lobby button only shows once Patient Zero has been beaten,
+    // then it plays and can be skipped
+    const finaleSeen = app.profile.finale;
     const btn = document.getElementById('watch-finale');
-    app.profile.completed = [];
+    app.profile.finale = false;
     app.renderLobby();
     const lockedHidden = btn.hidden;
-    app.profile.completed = [1, 2, 3, 4, 5];
+    app.profile.finale = true;
     app.renderLobby();
     check('finale-button-unlocks', lockedHidden && !btn.hidden);
     await wait(200);
@@ -188,16 +196,14 @@ export async function runSmoke(app) {
     btn.click();
     for (let t = 0; t < 45000 && (app.finalePlaying || !t); t += 500) await wait(500);
     check('finale-ends', !app.finalePlaying && !document.getElementById('finale') && report.errors.length === errsBefore);
-    app.profile.completed = completed;
+    app.profile.finale = finaleSeen;
     app.show('main');
     await wait(150);
     await shot('00b-main-bugtab');
 
     const chars = ['brick', 'sparks', 'mags', 'rook', 'volt'];
-    for (const m of MAPS.filter((m) => m.story)) {
+    for (const m of STOPS) {
       app.openLobby('solo');
-      app.lobby.unlocked = 5;
-      app.lobby.mapId = m.id;
       app.lobbyStart();
       await wait(400);
       if (m.id === 1) await shot('03-intro');
@@ -206,7 +212,11 @@ export async function runSmoke(app) {
       const g = s.game;
       g.calmT = 0.3;
       const p = g.players[0];
-      p.weapons[1] = g.makeWeapon(m.newWeapons[0], false, m.id - 1);
+      Object.assign(p, openIn(g.world, m.key));
+      // a run opens with its first vote, and while it's open number keys vote: take the first
+      // objective, so the keys below pick skill cards
+      if (g.run && g.run.vote) g.vote(p, 0);
+      p.weapons[1] = g.makeWeapon(m.gun, false, m.id - 1);
       p.cur = 1;
       p.points = 20000;
       let frames = 0;
@@ -251,9 +261,9 @@ export async function runSmoke(app) {
       // starting skill bare: its card checks below need Brick's first three minors still open)
       if (m.id !== 1) p.webPts += 4;
       await wait(7000);
-      report.fps[m.id] = Math.round((frames / (performance.now() - t0)) * 1000);
-      await shot(`map${m.id}`);
-      check(`map${m.id}-zombies-spawned`, g.totalKills + g.zombies.length > 0);
+      report.fps[m.key] = Math.round((frames / (performance.now() - t0)) * 1000);
+      await shot(m.key);
+      check(`${m.key}-zombies-spawned`, g.totalKills + g.zombies.length > 0);
       if (m.id === 3) {
         // Mags tosses a supply bag toward the cursor
         p.abilityCd = 0;
@@ -262,31 +272,31 @@ export async function runSmoke(app) {
         await wait(100);
         s.input.sample = sample;
         await wait(500);
-        await shot('map3-supply-bag');
+        await shot('fort-supply-bag');
         check('supply-bag-dropped', g.pickups.some((k) => k.kind === 'supply'));
         // forged (X) gun: the same aura in violet
         p.weapons[1] = g.makeWeapon('ar', 1, 2);
         for (let i = 0; i < 4; i++) g.spawnZombie('walker', p.x + 6, p.z - 1.5 + i, false);
         await wait(900);
-        await shot('map3-forge-x');
+        await shot('fort-forge-x');
         // fully forged (XX) gun: crimson finish, sparkling dust, red shots
         p.weapons[1] = g.makeWeapon('ar', 2, 2);
         for (let i = 0; i < 4; i++) g.spawnZombie('walker', p.x + 6, p.z - 1.5 + i, false);
         await wait(900);
-        await shot('map3-forge-xx');
+        await shot('fort-forge-xx');
         // XX Storm Caller: red chain lightning
         p.weapons[1] = g.makeWeapon('tesla', 2, 2);
         for (let i = 0; i < 4; i++) g.spawnZombie('walker', p.x + 5, p.z - 1.5 + i, false);
         await wait(180);
-        await shot('map3-forge-xx-tesla');
+        await shot('fort-forge-xx-tesla');
       }
       if (m.id === 2) {
         // the upgrade machine and its prompt
-        const shop = g.world.spots.boonshop;
+        const shop = g.world.spots.shops.find((q) => q.area === 'downtown') || g.world.spots.shops[0];
         p.x = shop.x;
         p.z = shop.z + 3.5;
         await wait(400);
-        await shot('map2-upgrade-machine');
+        await shot('downtown-upgrade-machine');
         p.x = shop.x;
         p.z = shop.z + 0.5;
         // stand still for the check: the bot's wandering could carry us out of reach
@@ -300,7 +310,7 @@ export async function runSmoke(app) {
         key('keydown');
         key('keyup');
         await wait(300);
-        await shot('map2-bigmap');
+        await shot('downtown-bigmap');
         check('bigmap-opens', s.hud.showMap);
         key('keydown');
         key('keyup');
@@ -332,7 +342,7 @@ export async function runSmoke(app) {
         autoPick = false;
         p.webPts = 2;
         await wait(500);
-        await shot('map1-skill-point-pick');
+        await shot('farmstead-skill-point-pick');
         const tPick = g.time, offered = s.offer.slice();
         await wait(200);
         check('skill-point-cards', offered.length > 0 && offered.length <= 3);
@@ -356,7 +366,7 @@ export async function runSmoke(app) {
         const want = [...WEB.NODES.values()].filter((n) => n.kind === 'H' || WEB.inReach(n, si)).length;
         const shown = [...document.querySelectorAll('.webview .n:not(.gone)')];
         check('web-shows-own-sector', s.web.open && shown.length === want && shown.every((e) => e.dataset.id === 'hub' || WEB.inReach(WEB.NODES.get(e.dataset.id), si)));
-        await shot('map1-skill-web');
+        await shot('farmstead-skill-web');
         await wait(200);
         check('web-pauses-solo', g.time === tWeb);
         const unbuilt = document.querySelector('.webview .n.unbuilt:not(.gone)');
@@ -365,7 +375,7 @@ export async function runSmoke(app) {
           unbuilt.dispatchEvent(new MouseEvent('click', { bubbles: true }));
           await wait(200);
           check('web-unbuilt-locked', !p.web.has(unbuilt.dataset.id) && p.webPts === 1 && /Not built yet/.test(document.querySelector('.wv-status').textContent));
-          await shot('map1-skill-web-unbuilt');
+          await shot('farmstead-skill-web-unbuilt');
         } else {
           // the whole sector is built (Brick's is): then nothing on show may be unbuilt
           check('web-unbuilt-locked', shown.every((e) => WEB.isBuilt(WEB.NODES.get(e.dataset.id))));
@@ -392,13 +402,13 @@ export async function runSmoke(app) {
         p.z = cont.z + 0.3;
         s.input.sample = () => ({ mx: 0, mz: 0, ax: cont.x, az: cont.z - 2, fire: false, use: true, acts: {} });
         await wait(700);
-        await shot('map1-search');
+        await shot('farmstead-search');
         await wait(1200);
         for (const [wid, r, dx] of [['smg', 4, 1.6], ['shotgun', 3, -1.6], ['revolver', 2, 0]]) {
           g.pickups.push({ id: g.nextId++, kind: 'weapon', wid, rarity: r, x: p.x + dx, z: p.z + 1.8, t: 100 });
         }
         await wait(600);
-        await shot('map1-loot');
+        await shot('farmstead-loot');
         check('container-searched', !cont.full);
         // Settings from the pause menu: opens over the paused game without the progress reset, Esc
         // goes back to the pause menu, and graphics / controls changed there apply to the game at once
@@ -437,25 +447,29 @@ export async function runSmoke(app) {
           g.projs.push({ id: g.nextId++, kind, owner: 'z', zid: b.id, forged: 0, x: p.x - 6, y: 1, z: p.z - 6, vx: 0, vy: 0, vz: 0, g: 0, dmg: 0, life: 0.3, r: 0.2 });
         }
         await wait(450);
-        await shot('map1-boss');
+        await shot('farmstead-boss');
         check('boss-sweep', b.pending === 'sweep');
         g.result = 'win';
         g.emit({ k: 'end', r: 'win' });
         await wait(3600);
         await shot('04-end');
         check('end-screen', app.screen === 'end');
-        check('unlock-saved', app.profile.completed.includes(1));
+        check('end-salvage-table', !!document.querySelector('#end-reward .salv-table') && /Seed \d+/.test(document.getElementById('end-reward').textContent));
+        check('salvage-banked', app.profile.best >= 0 && app.profile.stats.games > 0);
       } else {
         app.endSession();
       }
     }
 
-    // ---------------- a run: the vote panel, voting with a number key, the objective it starts
+    // ---------------- a run from a typed seed: the vote panel, voting with a number key, the objective it starts
     {
       app.openLobby('solo');
-      app.setMode('run');
-      check('run-mode-picks-an-area-map', app.lobby.mode === 'run' && !!getMap(app.lobby.mapId).areas);
+      const seedBox = document.getElementById('lobby-seed');
+      seedBox.value = 'x4 242';
+      seedBox.dispatchEvent(new Event('change'));
+      check('seed-typed', app.lobby.seed === '4242');
       app.lobbyStart();
+      check('run-uses-the-seed', app.session.opts.seed === 4242);
       await wait(400);
       await shot('03d-run-intro');
       app.closeIntro();
@@ -475,13 +489,9 @@ export async function runSmoke(app) {
       app.endSession();
     }
 
-    // ---------------- the harness's big test world: four areas, each with its own look
+    // ---------------- the map's areas, each with its own look
     {
-      registerBigWorld();
       app.openLobby('solo');
-      app.lobby.unlocked = BIG_ID;
-      app.lobby.mapId = BIG_ID;
-      app.lobby.mode = 'endless';
       app.lobbyStart();
       await wait(300);
       app.closeIntro();
@@ -491,12 +501,13 @@ export async function runSmoke(app) {
         p.invuln = 9;
         return { mx: 0, mz: 0, ax: p.x + 3, az: p.z, fire: false, use: false, acts: {} };
       };
-      const [farm, snow] = g.world.regions;
-      // on the farm / snow border: green and snowy ground fade into each other, trees mix
-      Object.assign(p, { x: farm.x1 + 0.5, z: 60.5 });
+      // the Farmstead (south-west) and Downtown beside it
+      const farm = g.world.regions[6], city = g.world.regions[7];
+      // on their border: grass and pavement fade into each other
+      Object.assign(p, openIn(g.world, 'farmstead'), { x: farm.x1 + 0.5 });
       await wait(1200);
-      await shot('bigworld-border');
-      check('bigworld-props-take-their-area-look', g.world.solids.some((q) => q.kind === 'tree' && q.th === farm.theme) && g.world.solids.some((q) => q.kind === 'tree' && q.th === snow.theme));
+      await shot('area-border');
+      check('props-take-their-area-look', g.world.solids.some((q) => q.th === farm.theme) && g.world.solids.some((q) => q.th === city.theme));
       // corner to corner: tiles are painted near the camera and the far ones dropped
       for (let k = 0; k <= 12; k++) {
         p.x = 8 + (k * (g.world.W - 16)) / 12;
@@ -504,10 +515,9 @@ export async function runSmoke(app) {
         await wait(120);
       }
       await wait(400);
-      check('bigworld-ground-tiles-capped', r.tiles.size <= 72 && r.ground.painted > r.tiles.size, `${r.ground.painted} painted, ${r.tiles.size} kept of ${r.tilesX * r.tilesY}`);
-      await shot('bigworld-far-corner');
+      check('ground-tiles-capped', r.tiles.size <= 72 && r.ground.painted > r.tiles.size, `${r.ground.painted} painted, ${r.tiles.size} kept of ${r.tilesX * r.tilesY}`);
+      await shot('far-corner');
       app.endSession();
-      MAPS.splice(MAPS.findIndex((m) => m.id === BIG_ID), 1); // the rest of the smoke test sees the five maps
     }
 
     app.setSetting('keys', {});
@@ -542,7 +552,6 @@ export async function runSmoke(app) {
       }
     } else report.checks.codeSkipped = app.lobby.codeErr || 'no code';
     await shot('05-host-lobby');
-    app.lobby.mapId = 2;
     // the host can't start until every guest has readied up
     app.lobbyStart();
     check('start-waits-for-ready', !app.session && document.getElementById('lobby-start').disabled);
@@ -592,9 +601,9 @@ export async function runSmoke(app) {
     check('quit-clears-ready', app.notReady.some((q) => q.name === 'NetBot'));
     ws.send(JSON.stringify({ d: { t: 'ready', on: true } }));
     await wait(300);
-    app.selectMap(app.lobby.mapId);
+    app.setSeed(app.lobby.seed); // the same seed again: nothing changed, so ready stays
     await wait(300);
-    check('ready-kept-same-map', !app.notReady.some((q) => q.name === 'NetBot'));
+    check('ready-kept-same-seed', !app.notReady.some((q) => q.name === 'NetBot'));
     ws.close();
     await wait(200);
     check('leave-handled', app.lobby.players.length === 1);
@@ -605,10 +614,10 @@ export async function runSmoke(app) {
       { id: 0, name: 'HostBot', skill: 'sparks' },
       { id: 7, name: 'Me', skill: 'rook', points: 1 },
     ];
-    const hostGame = new Game({ mapId: 4, mode: 'story', seed: 77, players });
+    const hostGame = new Game({ mapId: 1, mode: 'run', seed: 77, players });
     hostGame.calmT = 0.2;
     const fakeNet = { toHost: (d) => hostGame.setInput(7, d), toClients() {}, close() {} };
-    app.startSession({ role: 'client', net: fakeNet, localId: 7, mapId: 4, mode: 'story', players });
+    app.startSession({ role: 'client', net: fakeNet, localId: 7, mapId: 1, mode: 'run', seed: 77, players });
     app.closeIntro();
     const cs = app.session;
     let t = 0;

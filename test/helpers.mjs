@@ -1,5 +1,6 @@
 // Shared setup, stepping and PASS / FAIL reporting for the headless Node tests.
-import { Game } from '../dist/sim.mjs';
+// Tests import the testkit bundle: the sim plus the test maps (it registers the test farm, FARM_ID)
+import { Game, FARM_ID } from '../dist/testkit.mjs';
 
 export { nearestZombie, pct, avg } from '../src/harness/util.mjs';
 
@@ -24,21 +25,30 @@ export function done() {
 // a Game with one player per char (ids 0..n-1), each starting with that skill already taken
 // (null: a plain survivor who hasn't levelled up yet). points: spare web points, a number or one
 // per player. names: a list or (i) => name, or none (the sim's default). quiet: round 5 with no
-// waves coming.
-export function makeGame({ mapId = 1, mode = 'endless', seed, chars = ['brick'], points = 0, names, unlockedMap = 5, quiet = false } = {}) {
+// waves coming. Tests play the sandbox (no objectives) on the test farm unless they ask otherwise.
+export function makeGame({ mapId = FARM_ID, mode = 'sandbox', seed, chars = ['brick'], points = 0, names, quiet = false } = {}) {
   const players = chars.map((skill, id) => ({
     id,
     name: typeof names === 'function' ? names(id) : names && names[id],
     skill,
     points: Array.isArray(points) ? points[id] : points,
   }));
-  const g = new Game({ mapId, mode, seed, players, unlockedMap });
+  const g = new Game({ mapId, mode, seed, players });
   if (quiet) {
     // threat 5 (the old round 5), held there: no creep, and a calm that never ends (no spawns)
     g.setThreat(5);
     g.creep = 0;
     g.calmT = 1e9;
   }
+  return g;
+}
+
+// a sandbox game (makeGame's options) playing a list of objective steps: the step machinery a run
+// uses, scripted, so a test picks the steps (steps may be a function of the game, for its slots)
+export function scripted(opts, steps) {
+  const g = makeGame(opts);
+  g.story = { steps: typeof steps === 'function' ? steps(g) : steps };
+  g.startStep(0);
   return g;
 }
 

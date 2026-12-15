@@ -6,14 +6,14 @@ const fs = require('fs');
 const path = require('path');
 
 const release = process.argv.includes('--release');
-const HARNESS = /^src\/(smoke|perf|trailer|stresslive)\.js$|^src\/harness\//;
+const HARNESS = /^src\/(smoke|perf|finalerec|stresslive)\.js$|^src\/harness\//;
 const stubHarness = {
   name: 'stub-harness',
   setup(b) {
     const main = path.resolve('src/main.js');
-    b.onResolve({ filter: /^\.\/(smoke|perf|trailer|stresslive)\.js$/ }, (a) => (a.importer === main ? { path: a.path, namespace: 'harness-stub' } : undefined));
+    b.onResolve({ filter: /^\.\/(smoke|perf|finalerec|stresslive)\.js$/ }, (a) => (a.importer === main ? { path: a.path, namespace: 'harness-stub' } : undefined));
     b.onLoad({ filter: /.*/, namespace: 'harness-stub' }, () => ({
-      contents: 'export const runSmoke = null, runCrashTest = null, runPerf = null, runTrailer = null, recordFinale = null, runStress = null;',
+      contents: 'export const runSmoke = null, runCrashTest = null, runPerf = null, recordFinale = null, runStress = null;',
     }));
   },
 };

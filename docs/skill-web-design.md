@@ -125,15 +125,16 @@ Each sector has 49 nodes:
 
 Each border has 5 nodes. In total the web has 325 nodes, counting the hub.
 
-**Point budget:** design targets, not measurements.
+**Point budget:** design targets, not measurements. Revised 2026-12-15 for the run structure (`docs/progression-design.md`); the original targets were 12 mid-run, 24 for a full run and 32 for a long run.
 
 | Stage | Points |
 |---|---|
-| Mid-run | 12 |
-| Full run | 24, about 45% of a sector plus border nodes |
-| Long run | 32 |
+| Around the second objective | 3: the signature |
+| Finale, safe voting | about 14–15: signature, sidegrade, first capstone |
+| Finale, risky voting | 4–6 more (about 18–21): a second capstone in reach |
+| Overtime | about 20: the second capstone |
 
-XP gets tuned to hit these.
+XP, machine prices and vote rewards get tuned to hit these.
 
 **New third-tier lane notables (drafts):**
 
@@ -214,6 +215,8 @@ Dead Drop and House Call (remote revive) are aimed at the revive problem seen in
 - **Text must match the code.** Five of six sector reviews found a node whose text the code couldn't deliver: walls, turret count, Volt's cadence, Danger Close, and the bag grab rule. Every node needs a check in the feature tests when it's built.
 
 ## Point budget (measured, reference only)
+
+These measurements predate the run structure: they're against the old 12 / 24 / 32 targets on the old maps, and step 7 of the progression rebuild measures again.
 
 Measured with `npm run budget` (`scripts/budget.mjs`) on 2026-12-11, with the full skill web built.
 - **The setup.** Seeded bots play endless mode for 25 minutes on all 5 maps, 2 seeds each, solo and 4-player. There are three tiers that differ in aim error and reaction time.

@@ -17,7 +17,6 @@ export function createWorld(mapDef, { raw = false } = {}) {
     solids: [],
     decor: [],
     lights: [],
-    doors: [],
     spots: { playerSpawn: [], box: [], perk: [], forge: null, boonshop: null, forges: [], shops: [], zspawn: [], named: {}, loot: [] },
     // every slot with its tags, area and module: what objectives look up (findSlots in modules.js)
     slots: [],
@@ -88,10 +87,6 @@ function makeCtx(world, rng) {
         }
       }
       return true;
-    },
-    door(x, z, w, d, cost, label = 'Clear Debris') {
-      mark(x, z, w, d, 2);
-      world.doors.push({ id: world.doors.length, x, z, w, d, cost, label, open: false });
     },
     // a spot on a map built by hand: a slot whose one tag is its type
     spot(type, x, z, extra) {

@@ -1,6 +1,5 @@
 // Live co-op stress test: starts four copies of the game (a host and three guests joining by IP)
-// and prints each one's report. Exits non-zero if any copy failed. --bigmap plays the harness's big
-// test world instead of Ground Zero (npm run stress:live -- --bigmap).
+// and prints each one's report. Exits non-zero if any copy failed.
 const launch = require('./launch');
 
 const roles = ['host', 'guest1', 'guest2', 'guest3'];

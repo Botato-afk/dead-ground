@@ -70,7 +70,7 @@ export class Session {
       this.pred = null;
     } else {
       this.game = new Game({
-        mapId: this.opts.mapId, mode: this.opts.mode, seed: this.opts.seed, players: this.opts.players, unlockedMap: this.opts.unlockedMap,
+        mapId: this.opts.mapId, mode: this.opts.mode, seed: this.opts.seed, players: this.opts.players,
       });
       this.world = this.game.world;
       this.snap = this.game.snapshot();
@@ -250,17 +250,10 @@ export class Session {
       this.snapAt = performance.now();
       this.snap = s;
       if (s.E) this.clientEvents.push(...s.E);
-      // structures + doors for local collision prediction
+      // structures for local collision prediction
       this.sgrid.fill(0);
       // a Gatehouse gate is stored as -id: players pass, zombies don't
       for (const st of s.S) st.c.forEach(([x, z], i) => (this.sgrid[z * this.world.W + x] = i === st.gt ? -st.id : st.id));
-      for (const id of s.D) {
-        const d = this.world.doors[id];
-        if (d && !d.open) {
-          d.open = true;
-          for (let z = d.z; z < d.z + d.d; z++) for (let x = d.x; x < d.x + d.w; x++) this.world.grid[z * this.world.W + x] = 0;
-        }
-      }
     }
   }
 
@@ -452,9 +445,6 @@ export class Session {
           break;
         case 'hitwall':
           a.play('hit', e.x, e.z, 0.6);
-          break;
-        case 'door':
-          a.play('door', e.x, e.z);
           break;
         case 'power':
           a.play('power');

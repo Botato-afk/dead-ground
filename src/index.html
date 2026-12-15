@@ -19,7 +19,7 @@
       <section class="screen" id="screen-main">
         <div class="title-wrap">
           <h1 class="title">Dead <span>Ground</span></h1>
-          <div class="tagline">A survival tale in five days</div>
+          <div class="tagline">Nine areas. One way out.</div>
         </div>
         <div class="menu">
           <button data-go="solo" class="big">Play Solo</button>
@@ -40,7 +40,7 @@
         <div class="settings-wrap">
           <div class="form panel bug-form">
             <h3 id="bug-head">Report a bug or share feedback</h3>
-            <textarea id="bug-text" rows="9" placeholder="Found a bug? Say what happened, on which map, at what threat, and what you were doing. Ideas and feedback are welcome too."></textarea>
+            <textarea id="bug-text" rows="9" placeholder="Found a bug? Say what happened, in which area, at what threat, and what you were doing. Ideas and feedback are welcome too."></textarea>
             <div class="bug-row"><span id="bug-status" class="hint"></span><span id="bug-count" class="hint"></span></div>
             <div class="bug-row"><button id="bug-cancel" class="ghost">Cancel edit</button><button id="bug-send" class="big">Submit</button></div>
           </div>
@@ -60,12 +60,8 @@
         </header>
         <div class="lobby-grid">
           <div class="col">
-            <div class="tabs" id="mode-tabs">
-              <button data-mode="story" class="active">Story Campaign</button>
-              <button data-mode="endless">Endless Survival</button>
-              <button data-mode="run">Run (preview)</button>
-            </div>
-            <div id="map-list" class="map-list"></div>
+            <div id="run-map" class="run-map panel"></div>
+            <label class="seed-row">Seed <input id="lobby-seed" type="text" inputmode="numeric" maxlength="10" placeholder="random" autocomplete="off" /></label>
             <button id="watch-finale" class="finale-btn" hidden>▶ Watch the Finale</button>
           </div>
           <div class="col wide">
@@ -79,7 +75,7 @@
             <h3>Survivors</h3>
             <div id="lobby-players" class="lobby-players"></div>
             <div id="lobby-hint" class="hint"></div>
-            <button id="lobby-start" class="big">Start</button>
+            <button id="lobby-start" class="big">Start Run</button>
           </div>
         </div>
       </section>

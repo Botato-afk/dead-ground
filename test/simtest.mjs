@@ -1,6 +1,6 @@
-// Headless simulation test: bots play every map (story + endless) and we check
-// that nothing throws, the story can be completed, and snapshots serialize.
-import { MAPS, mulberry32, WEB, botPick } from '../dist/sim.mjs';
+// Headless simulation test: bots play runs on the map and the test farm, and a sandbox game, and we check
+// that nothing throws, a run can be won, and snapshots serialize.
+import { mulberry32, WEB, botPick, FARM_ID } from '../dist/testkit.mjs';
 import { DT, CHARS, result, done, makeGame, tick, nearestZombie } from './helpers.mjs';
 
 // The bots' random choices are seeded per scenario (from its name) so every run plays the same game.
@@ -71,21 +71,17 @@ function run(name, opts, seconds, god, expectWin) {
   }
 }
 
-for (const m of MAPS.filter((m) => m.story)) {
-  run(`map${m.id} story god solo`, { mapId: m.id, mode: 'story', players: 1, charOffset: m.id }, 1800, true, true);
-  run(`map${m.id} story god 4p`, { mapId: m.id, mode: 'story', players: 4, charOffset: m.id }, 1800, true, true);
-  run(`map${m.id} story normal 2p`, { mapId: m.id, mode: 'story', players: 2, charOffset: m.id }, 240, false, false);
-  run(`map${m.id} endless god 3p`, { mapId: m.id, mode: 'endless', players: 3, charOffset: m.id }, 900, true, false);
+// runs, played start to evac: the game's map, and the two-area test farm
+for (const [name, mapId] of [['map', 1], ['farm', FARM_ID]]) {
+  run(`${name} run god solo`, { mapId, mode: 'run', players: 1, charOffset: 1 }, 1800, true, true);
+  run(`${name} run god 4p`, { mapId, mode: 'run', players: 4, charOffset: 2, seed: 99 }, 1800, true, true);
+  run(`${name} run normal 2p`, { mapId, mode: 'run', players: 2, charOffset: 3 }, 240, false, false);
 }
-// runs: every map built from areas, played start to evac
-for (const m of MAPS.filter((m) => m.areas)) {
-  run(`map${m.id} run god solo`, { mapId: m.id, mode: 'run', players: 1, charOffset: m.id }, 1800, true, true);
-  run(`map${m.id} run god 4p`, { mapId: m.id, mode: 'run', players: 4, charOffset: m.id, seed: 99 }, 1800, true, true);
-  run(`map${m.id} run normal 2p`, { mapId: m.id, mode: 'run', players: 2, charOffset: m.id }, 240, false, false);
-}
+// a long fight with no objectives: the sandbox, the threat creeping up for 15 minutes
+run('map sandbox god 3p', { mapId: 1, mode: 'sandbox', players: 3, charOffset: 4 }, 900, true, false);
 // Solo "Second Wind": first down self-revives after 3s, second down ends the game.
 {
-  const g = makeGame({ mode: 'story', seed: 9, chars: ['doc'], unlockedMap: 1 });
+  const g = makeGame({ seed: 9, chars: ['doc'] });
   const p = g.players[0];
   g.hurtPlayer(p, 999);
   const downed = p.state === 'down' && !g.result;
@@ -96,10 +92,9 @@ for (const m of MAPS.filter((m) => m.areas)) {
   g.update(DT);
   result(downed && back && g.result === 'lose', `solo second wind (downed=${downed} back=${back} result=${g.result})`);
 }
-// Loot containers: every map has plenty, they're reachable (doors opened), searching drops loot.
-for (const m of MAPS) {
-  const g = makeGame({ mapId: m.id, mode: m.story ? 'story' : 'run', seed: 3, unlockedMap: m.id });
-  for (const d of g.world.doors) if (d.cost < 99999) g.openDoor(d.id);
+// Loot containers: plenty, all reachable, searching drops loot (the game's map, and the test farm)
+for (const m of [{ id: 1 }, { id: FARM_ID }]) {
+  const g = makeGame({ mapId: m.id, seed: 3 });
   const sp = g.world.spots.playerSpawn[0];
   g.field.compute([sp], g.sgrid);
   const unreachable = g.containers.filter((c) => !Number.isFinite(g.field.distAt(c.x, c.z)));
@@ -130,7 +125,7 @@ for (const m of MAPS) {
 // The run flow: spawn with no skill, levels give web points, the first one picks a starting skill
 // and two picks sent in one input both land (they queue up in acts.alloc)
 {
-  const g = makeGame({ mode: 'story', seed: 4, chars: [null], unlockedMap: 1 });
+  const g = makeGame({ seed: 4, chars: [null] });
   const p = g.players[0];
   const neutral = p.skill === null && p.char === 'survivor' && p.maxCharges === 0 && p.webPts === 0;
   g.gainXp(p, 1000);

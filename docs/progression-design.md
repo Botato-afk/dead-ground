@@ -1,6 +1,6 @@
 # Run structure rethink: maps, objectives, waves
 
-**Status:** design agreed on 2026-12-11. Nothing here is built yet; the build order is under Decisions.
+**Status:** design agreed on 2026-12-11. Steps 1–6 of the build order (under Decisions) are built; step 7, the budget harness and tuning, is next.
 
 ## Why
 Today's structure is a five-map story campaign plus an endless mode. It isn't replayable:
@@ -38,7 +38,12 @@ The per-run skill web (`docs/skill-web-design.md`) assumes a roguelike run that 
   - **Spawning already stays local to the players** on any map size.
 
 ## Decisions
-- **Run length:** a full, winning run takes 20–25 minutes, the same for solo and co-op. This is where the skill web's "full run" target of 24 points applies.
+- **Run length:** a full, winning run takes 20–25 minutes, the same for solo and co-op.
+- **Skill points per run (decided 2026-12-15; replaces the skill web's 12 / 24 / 32):** targets are milestones in a build, and a range by route, not one number:
+  - **Signature** (3 points) around the second objective.
+  - **At the finale, playing safe:** about 14–15. That's the signature, a sidegrade and the first capstone: a clear build, with most of the sector still untaken.
+  - **At the finale, playing risky:** 4–6 more (about 18–21), from danger offers and boss hunts, which always include a skill point. A second capstone comes into reach, but risk doesn't buy a whole extra capstone.
+  - **Overtime:** the second capstone (about 20) on a safe route too.
 - **Sources of variety, first pass:**
   - route choice: pick what comes next from options that show their reward;
   - an objective pool;
@@ -47,7 +52,7 @@ The per-run skill web (`docs/skill-web-design.md`) assumes a roguelike run that 
   - run modifiers, through Bargains.
 
   Generated layouts are wanted, but later.
-- **How a run ends:** a clear win at the end, then optional overtime where you keep going for score and more points, and can still die. Overtime is where the skill web's "long run" target of 32 points applies.
+- **How a run ends:** a clear win at the end, then optional overtime where you keep going for score and more points, and can still die. Overtime is where the second capstone comes (see the skill point targets above).
 - **Meta progression:** out of scope. The design should leave room for light unlocks later (new areas, objectives, modifiers or Bargains bought with Salvage), never raw power.
 - **Story mode:** folded into the new mode. Today's story step types become the objective pool.
 - **Run shape: one new, larger map with points of interest.** It brings together as much of the five old maps as possible, as areas of one world.
@@ -157,9 +162,13 @@ The per-run skill web (`docs/skill-web-design.md`) assumes a roguelike run that 
   - Bonus objectives come through the normal three-option vote, with evac always offered as an extra option.
   - Every third link is a hunt of one of the other bosses.
   - Each link raises a Salvage multiplier.
-- **Salvage and score:** shown arcade-style. The exact scoring is open to rework and doesn't need detail yet.
-  - Starting point: kills by zombie type, objectives by tier, bosses, and a win bonus, all multiplied by threat and the overtime multiplier.
-  - A running counter with pop-ups, and a breakdown screen at the end of the run.
+- **Salvage and score:** shown arcade-style. The numbers are a first pass, open to rework in tuning (`SCORE` in `src/game/run.js`):
+  - **Kills:** the zombie's points ÷ 20 (a walker is 3).
+  - **Bosses and minibosses:** their points ÷ 5, with a pop-up naming them.
+  - **Objectives:** 60 × the area's tier.
+  - **Escape:** 500.
+  - Each is × `threatScale(T)` × the overtime multiplier at the moment it's earned, so late and overtime play is worth more.
+  - It's the team's score: everyone banks the same total. A running counter with pop-ups, and a breakdown table on the end screen.
 - **Lobby and menus:**
   - A single "start run" button and the co-op lobby. Map selection, mode tabs and map unlocks go away.
   - The seed is shown at the end of the run and can be replayed.
@@ -180,14 +189,22 @@ The per-run skill web (`docs/skill-web-design.md`) assumes a roguelike run that 
      - Zombies rise from the pool of the area they spawn in. A map can have several forges and Upgrade Machines.
      - Evac is at the final boss's home if it has a way out, else the nearest one. Ground Zero's elevator (`only: 'patientzero'`) opens only when Patient Zero was the final boss, and that win plays the old finale cutscene.
      - Harvest Farm (map 1) is now the Woods (north) and Farmstead (south), 72 × 144. The story maps 2–5 keep their old builds until step 6.
-  6. **Salvage score UI, loot formula, lobby and menus,** and removing endless, story and debris doors.
-  7. **Budget harness on the new mode,** and tuning to the 20–25 minute, 24-point targets.
+  6. **Salvage score UI, loot formula, lobby and menus,** and removing endless, story and debris doors. **Built:**
+     - The game ships one map, the Quarantine Zone (now map 1). Maps 2–5, their stories, map unlocks and debris doors are gone.
+     - **Modes:** `run`, and a hidden `sandbox` (no objectives, no bosses of its own) for tests and the perf harness. No menu reaches it.
+     - **Tests** play a two-area copy of Harvest Farm (`src/harness/testmaps.js`, map 91, registered by `dist/testkit.mjs`) or the real map. Empty square maps (`plainMap(size)`) stand in where a test needs open ground. Objective steps are tested by scripting them onto a sandbox game (`scripted()` in `test/helpers.mjs`).
+     - **Loot:** weapons carry an origin `tier` (1–4), and `LOOT` / `lootLevel` / `lootLuck` / `gunWeight` in `src/data/weapons.js` hold the formula above. Containers and the box read the tier of the area they're in.
+     - **Lobby:** the nine areas by tier, a seed box (the host's; guests see it), and Start Run. The end screen shows the Salvage breakdown and the seed, with New Run and Replay Seed.
+     - **Profile:** Salvage total, best run, runs played. The finale cutscene's lobby button unlocks on a Patient Zero win (or an old profile that beat Ground Zero's story).
+     - The trailer recorder is deleted. The finale recorder (`--finale`) lives in `src/finalerec.js`.
+     - `scripts/budget.mjs` still plays the old stories and has nothing to play until step 7 rebuilds it.
+  7. **Budget harness on the new mode,** and tuning to the 20–25 minute run and the skill point milestones above. The harness reports points at the signature, the finale and overtime, for safe and risky voting.
 
   Steps 1 and 2 can run in parallel.
 
 ## Deliberately left for later
 - **Overtime's details.** The structure above is provisional.
-- **Salvage scoring:** the exact numbers and the breakdown screen.
+- **Salvage scoring:** tuning the first-pass numbers.
 - **The economy items themselves:** perks, box, forge, Upgrade Machine. Only their placement rules are set.
 - **The Bargain list.** It's a reward type and a machine option; its contents get designed with the economy rethink.
 - **The Rescue objective type.**

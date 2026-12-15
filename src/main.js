@@ -1,6 +1,6 @@
-import { MAPS, getMap } from './data/maps.js';
+import { getMap } from './data/maps.js';
+import { AREAS } from './data/areas.js';
 import { CHARACTERS } from './data/characters.js';
-import { WEAPONS } from './data/weapons.js';
 import { ZOMBIES } from './data/zombies.js';
 import { loadProfile, saveProfile, defaultProfile } from './profile.js';
 import { Audio } from './audio.js';
@@ -8,18 +8,20 @@ import { Net, DEFAULT_PORT, PROTOCOL, normalizeCode } from './net.js';
 import { Session } from './session.js';
 import { measureRefresh } from './render/renderer.js';
 import { esc } from './hud.js';
-import { endMult } from './game/run.js';
+import { SCORE_PARTS } from './game/run.js';
 
-// what a run is, for the lobby and the intro (run mode is a preview until the nine-area map)
+// the one map; every game is a run on it
+const MAP_ID = 1;
+// what a run is, for the lobby and the intro
 const RUN_BLURB =
   'A run: after each objective your team votes on the next one: stay in the area you are in, move next door, or head somewhere dangerous for better rewards. From the fifth objective on you can face the final boss; beat it and the way out opens, or stay for overtime and a bigger Salvage multiplier.';
-// test / automation harnesses (also perf, trailer, stresslive below): used only under __HARNESS__,
+// test / automation harnesses (also perf, finalerec, stresslive below): used only under __HARNESS__,
 // so release builds leave them out
 import { runSmoke, runCrashTest } from './smoke.js';
 import { BINDS, RESERVED, MOUSE_BUTTONS, resolveBinds, keyName, normCode } from './keybinds.js';
 import { GFX, GFX_VERSION, renderQuality } from './gfx.js';
 import { runPerf } from './perf.js';
-import { runTrailer, recordFinale } from './trailer.js';
+import { recordFinale } from './finalerec.js';
 import { runStress } from './stresslive.js';
 import { runPlaytest } from './harness/playtest.js';
 import { playFinale, finalePlaying, stopFinale } from './finale.js';
@@ -32,6 +34,10 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 
 // player names (also untrusted ones from guests)
 const cleanName = (s) => String(s || '').trim().slice(0, 16) || 'Survivor';
+// a typed seed: digits only, up to 9 of them (a 32-bit seed); '' = a random one at the start
+const cleanSeed = (s) => String(s || '').replace(/\D/g, '').slice(0, 9).replace(/^0+(?=\d)/, '');
+// the end screen's Salvage breakdown rows (SCORE_PARTS order in the snapshot's SC)
+const SCORE_ROWS = { kills: 'Kills', objectives: 'Objectives', bosses: 'Bosses', win: 'Escaped' };
 // a player's look and name: a plain Survivor until their first level-up picks a skill
 const charOf = (id) => CHARACTERS[id] || CHARACTERS.survivor;
 
@@ -76,7 +82,7 @@ class App {
       }
     });
     $$('[data-go]').forEach((b) => b.addEventListener('click', () => this.go(b.dataset.go)));
-    $$('#mode-tabs button').forEach((b) => b.addEventListener('click', () => this.setMode(b.dataset.mode)));
+    $('#lobby-seed').addEventListener('change', (e) => this.setSeed(e.target.value));
     $('#lobby-start').addEventListener('click', () => (this.lobby && this.lobby.kind === 'client' ? this.toggleReady() : this.lobbyStart()));
     $('#watch-finale').addEventListener('click', () => this.watchFinale());
     $('#join-go').addEventListener('click', () => this.joinGame());
@@ -100,9 +106,8 @@ class App {
       if (args.perf) runPerf(this, { vector: args.vector });
       if (args.crashtest) runCrashTest(this, args.crashtest === 'live');
       if (args.playtest) runPlaytest(this, args.playtest);
-      if (args.stress) runStress(this, args.stress, { bigmap: args.bigmap });
+      if (args.stress) runStress(this, args.stress);
       else if (args.finale) recordFinale(this);
-      else if (args.trailer) runTrailer(this);
     }
     const crash = window.native && (await window.native.takeCrash());
     if (crash) this.reportError(`${crash.kind} (${crash.reason}${crash.exitCode !== undefined ? ', exit code ' + crash.exitCode : ''}) and restarted.${crash.detail ? '\n' + crash.detail : ''}`, 'Crash');
@@ -255,7 +260,7 @@ class App {
     const p = this.profile;
     $('#main-name').innerHTML = `Survivor: <b>${esc(p.name)}</b>`;
     $('#main-salvage').innerHTML = `Salvage: <b>${p.salvage}</b>`;
-    $('#main-progress').innerHTML = `Maps unlocked: <b>${p.unlocked}/5</b>`;
+    $('#main-progress').innerHTML = `Best run: <b>${p.best.toLocaleString()}</b> · Runs: <b>${p.stats.games}</b>`;
   }
 
   async save() {
@@ -283,7 +288,7 @@ class App {
       this.toast('Controls reset to defaults');
     });
     $('#set-reset').addEventListener('click', () => {
-      if (!confirm('Reset all progress, upgrades and salvage? This cannot be undone.')) return;
+      if (!confirm('Reset your Salvage, best run and stats? This cannot be undone.')) return;
       const keep = this.profile.settings;
       const name = this.profile.name;
       this.profile = defaultProfile();
@@ -518,9 +523,8 @@ class App {
   // ---------------------------------------------------------------- lobby
   openLobby(kind, extra = {}) {
     const p = this.profile;
-    const mapId = Math.min(p.unlocked, 5);
     this.lobby = {
-      kind, mode: 'story', mapId, unlocked: p.unlocked,
+      kind, seed: '', // the host's seed for the next run ('' = random)
       players: [{ id: 0, name: p.name, host: true }],
       ...extra,
     };
@@ -577,7 +581,7 @@ class App {
       this.myId = myId;
       this.net.handler = (m) => this.onClientMsg(m);
       this.net.onClose = () => this.onDisconnected('Connection to host lost.');
-      this.lobby = { kind: 'client', mode: 'story', mapId: 1, unlocked: 1, players: [] };
+      this.lobby = { kind: 'client', seed: '', players: [] };
       $('#lobby-title').textContent = 'Co-op Lobby';
       this.show('lobby');
     } catch (e) {
@@ -613,23 +617,12 @@ class App {
     return this.lobby ? this.lobby.players.find((q) => q.id === id) : undefined;
   }
 
-  setMode(mode) {
-    if (!this.lobby || this.lobby.kind === 'client' || this.lobby.mode === mode) return;
-    this.lobby.mode = mode;
-    // a run needs a map built from areas (the newest: the nine-area map); a story needs a story
-    if (mode === 'run' && !getMap(this.lobby.mapId).areas) this.lobby.mapId = MAPS.filter((m) => m.areas).pop().id;
-    if (mode !== 'run' && !getMap(this.lobby.mapId).story) this.lobby.mapId = 1;
-    this.syncLobby(true);
-  }
-
-  selectMap(id) {
+  // the host (or a solo player) types a seed to replay a run; guests see it
+  setSeed(text) {
     if (!this.lobby || this.lobby.kind === 'client') return;
-    const m = getMap(id);
-    if (this.lobby.mode === 'run' && !m.areas) return this.toast('This map is not built for runs.');
-    if (this.lobby.mode !== 'run' && !m.story) return this.toast('This map is played as a run.');
-    if (this.lobby.mode !== 'run' && id > this.lobby.unlocked) return this.toast('Beat the previous map to unlock this one.');
-    if (id === this.lobby.mapId) return;
-    this.lobby.mapId = id;
+    const seed = cleanSeed(text);
+    if (seed === this.lobby.seed) return this.renderLobby();
+    this.lobby.seed = seed;
     this.syncLobby(true);
   }
 
@@ -645,15 +638,15 @@ class App {
     return this.lobby && this.lobby.kind === 'host' ? this.lobby.players.filter((q) => q.id !== 0 && !q.ready) : [];
   }
 
-  // host: a change everyone should see before starting (map, mode, back from a game) clears ready
+  // host: a change everyone should see before starting (the seed, back from a game) clears ready
   clearReady() {
     if (this.lobby) for (const q of this.lobby.players) q.ready = false;
   }
 
   broadcastLobby() {
     if (this.lobby && this.lobby.kind === 'host' && this.net) {
-      const { mode, mapId, unlocked, players } = this.lobby;
-      this.net.toClients({ t: 'lobby', mode, mapId, unlocked, players });
+      const { seed, players } = this.lobby;
+      this.net.toClients({ t: 'lobby', seed, players });
     }
   }
 
@@ -668,33 +661,25 @@ class App {
     const L = this.lobby;
     if (!L) return;
     const isClient = L.kind === 'client';
-    $$('#mode-tabs button').forEach((b) => {
-      b.classList.toggle('active', b.dataset.mode === L.mode);
-      b.disabled = isClient;
-    });
-    // maps
-    $('#map-list').innerHTML = MAPS.map((m) => {
-      const locked = L.mode !== 'run' && m.id > L.unlocked && !!m.story;
-      const best = this.profile.best[m.id];
-      const done = this.profile.completed.includes(m.id);
-      return `<button class="map-card ${m.id === L.mapId ? 'selected' : ''} ${locked ? 'locked' : ''}" data-map="${m.id}" ${isClient ? 'disabled' : ''}>
-        <span class="mc-name">${m.id}. ${m.name} ${locked ? '🔒' : done ? '✔' : ''}</span>
-        <span class="mc-sub">${m.subtitle}</span>
-        <span class="mc-tag">${L.mode === 'run' && !m.areas ? 'Not built for runs' : L.mode !== 'run' && !m.story ? 'Runs only' : locked ? 'Complete map ' + (m.id - 1) + ' to unlock' : best ? 'Endless best: threat ' + best : ''}</span>
-      </button>`;
+    const m = getMap(MAP_ID);
+    // the map: its areas laid out as they are, coloured by danger tier
+    const cols = [...new Set(m.areas.map((a) => a.at[0]))].sort((a, b) => a - b), rows = [...new Set(m.areas.map((a) => a.at[1]))].sort((a, b) => a - b);
+    const cells = rows.flatMap((z) => cols.map((x) => m.areas.find((a) => a.at[0] === x && a.at[1] === z)));
+    $('#run-map').innerHTML = `<h4>${m.name}</h4>` + cells.map((c) => {
+      const a = c && AREAS[c.area];
+      return a ? `<div class="run-area t${a.tier}">${esc(a.name)}<span class="tier">DANGER ${a.tier}</span></div>` : '<div></div>';
     }).join('');
-    $$('[data-map]').forEach((b) => b.addEventListener('click', () => this.selectMap(+b.dataset.map)));
-    // the finale cutscene can be rewatched once Ground Zero's story is beaten
-    $('#watch-finale').hidden = !this.profile.completed.includes(5);
-    // map detail
-    const m = getMap(L.mapId);
-    const zeds = m.zombies.map((z) => ZOMBIES[z.type].name);
-    $('#map-detail').innerHTML = `<h4>${m.name}</h4><div class="md-sub">${m.subtitle}</div>
-      <div>${L.mode === 'story' ? esc(m.story.intro) : L.mode === 'run' ? RUN_BLURB : 'Endless Survival: no objectives, and the threat keeps climbing. A boss arrives every 5 threat levels. How long can you last?'}</div>
-      <div class="chips">${zeds.map((z) => `<span class="chip zed">${z}</span>`).join('')}
-        ${m.miniboss ? `<span class="chip boss">Mini-boss: ${ZOMBIES[m.miniboss].name}</span>` : ''}
-        <span class="chip boss">Boss: ${ZOMBIES[m.boss].name}</span></div>
-      <div class="chips">${m.newWeapons.map((w) => `<span class="chip gun">New: ${WEAPONS[w].name}</span>`).join('')}</div>`;
+    const seed = $('#lobby-seed');
+    if (document.activeElement !== seed) seed.value = L.seed || '';
+    seed.disabled = isClient;
+    seed.placeholder = isClient ? 'the host picks' : 'random';
+    // the finale cutscene can be rewatched once a run is won against Patient Zero
+    $('#watch-finale').hidden = !this.profile.finale;
+    const bosses = ['harvester', 'abomination', 'general', 'hivequeen', 'patientzero'];
+    $('#map-detail').innerHTML = `<h4>A run</h4>
+      <div>${RUN_BLURB}</div>
+      <div class="chips">${bosses.map((b) => `<span class="chip boss">${ZOMBIES[b].name}</span>`).join('')}</div>
+      <div class="md-sub">One of these five is drawn as each run's final boss.</div>`;
     const me = this.lobbyPlayer(this.myLobbyId);
     // players
     const solo = L.kind === 'solo';
@@ -711,7 +696,7 @@ class App {
     } else net.innerHTML = '';
     const start = $('#lobby-start');
     const meReady = !!(me && me.ready), waiting = L.kind === 'host' ? this.notReady.length : 0;
-    start.textContent = isClient ? (meReady ? 'Not Ready' : 'Ready Up') : waiting ? `Waiting for ${waiting} to ready up` : 'Start';
+    start.textContent = isClient ? (meReady ? 'Not Ready' : 'Ready Up') : waiting ? `Waiting for ${waiting} to ready up` : 'Start Run';
     start.disabled = waiting > 0;
     start.classList.toggle('is-ready', meReady);
     $('#lobby-hint').textContent = isClient
@@ -762,12 +747,12 @@ class App {
     const d = msg.d;
     if (!this.lobby) return; // left already; anything still in flight is stale
     if (d.t === 'lobby') {
-      Object.assign(this.lobby, { mode: d.mode, mapId: d.mapId, unlocked: d.unlocked, players: d.players });
+      Object.assign(this.lobby, { seed: d.seed || '', players: d.players });
       if (!this.session && this.screen === 'lobby') this.renderLobby();
     } else if (d.t === 'kick') {
       this.onDisconnected(d.reason || 'Removed from lobby');
     } else if (d.t === 'start') {
-      this.startSession({ role: 'client', net: this.net, localId: this.myId, mapId: d.mapId, mode: d.mode, players: d.players });
+      this.startSession({ role: 'client', net: this.net, localId: this.myId, mapId: d.mapId, mode: d.mode, seed: d.seed, players: d.players });
     } else if (d.t === 'toLobby') {
       if (this.session) this.endSession();
       this.show('lobby');
@@ -778,9 +763,10 @@ class App {
     const L = this.lobby;
     if (!L || L.kind === 'client') return;
     if (this.notReady.length) return this.toast('Waiting for ' + this.notReady.map((q) => q.name).join(', ') + ' to ready up.');
-    const seed = (Math.random() * 1e9) | 0;
+    // a typed seed replays that run; otherwise a fresh one
+    const seed = L.seed ? +L.seed : (Math.random() * 1e9) | 0;
     const players = L.players.map((p) => ({ id: p.id, name: p.name }));
-    const opts = { mapId: L.mapId, mode: L.mode, seed, players, unlockedMap: L.unlocked };
+    const opts = { mapId: MAP_ID, mode: 'run', seed, players };
     if (L.kind === 'host') this.net.toClients({ t: 'start', ...opts });
     this.startSession({ role: L.kind === 'host' ? 'host' : 'solo', net: this.net, localId: 0, ...opts });
   }
@@ -804,11 +790,11 @@ class App {
 
   showIntro(opts) {
     const m = getMap(opts.mapId);
-    $('#intro-sub').textContent = opts.mode === 'story' ? `Map ${m.id} of 5 — ${m.subtitle}` : opts.mode === 'run' ? 'Run (preview)' : 'Endless Survival';
+    $('#intro-sub').textContent = m.subtitle;
     $('#intro-title').textContent = m.name;
-    $('#intro-text').textContent = opts.mode === 'story' ? m.story.intro : opts.mode === 'run' ? RUN_BLURB : 'No rescue is coming. Survive as long as you can as the threat climbs. A boss rises every fifth threat level.';
-    $('#intro-steps').innerHTML = opts.mode === 'story' ? m.story.steps.map((s) => `<li>${esc(s.text)}</li>`).join('') : '';
-    $('#intro-extra').textContent = opts.mode === 'run' ? `${m.areas.length} areas · the final boss is drawn each run` : `New weapons: ${m.newWeapons.map((w) => WEAPONS[w].name).join(', ')} · Boss: ${ZOMBIES[m.boss].name}`;
+    $('#intro-text').textContent = RUN_BLURB;
+    $('#intro-steps').innerHTML = '';
+    $('#intro-extra').textContent = `${m.areas.length} areas · the final boss is drawn each run · seed ${opts.seed}`;
     $('#intro-go').textContent = this.session.role === 'solo' ? 'Begin' : 'Close';
     $('#overlay-intro').classList.add('show');
     this.session.setPaused(true);
@@ -843,13 +829,13 @@ class App {
     else this.show('main');
   }
 
-  // replay the end-of-story cutscene from the lobby, with the survivors picked there (yours first)
+  // replay the finale cutscene from the lobby, with the survivors picked there (yours first)
   get finalePlaying() {
     return finalePlaying();
   }
 
   async watchFinale() {
-    if (finalePlaying() || !this.profile.completed.includes(5)) return;
+    if (finalePlaying() || !this.profile.finale) return;
     const team = this.lobby ? this.lobby.players : [], id = this.myLobbyId;
     // a guest watching isn't ready: the host can't start a game they can't see
     const me = this.lobbyPlayer(id);
@@ -869,36 +855,25 @@ class App {
     if (this.session !== session) return;
     const win = snap.res === 'win';
     const m = session.map;
-    const mode = session.opts.mode;
     const me = snap.P.find((p) => p.id === session.localId);
     const p = this.profile;
-    // rewards
-    const kills = me ? me.k : 0;
-    let salvage = kills * 2 + Math.floor(snap.th) * 15 + Math.floor((me ? me.er : 0) / 100);
-    if (mode === 'story') salvage += snap.steps * 40 + (win ? 300 * m.id : 0);
-    // a run: its objectives and the win, all times the overtime multiplier (provisional scoring)
-    const mult = mode === 'run' && snap.rn ? endMult(snap.rn, win) : 1;
-    if (mode === 'run') salvage = Math.round((salvage + snap.steps * 40 + (win ? 600 : 0)) * mult);
+    // Salvage is the run's score: the whole team's, banked by everyone
+    const sc = snap.SC || [0];
+    const salvage = sc[0];
+    const best = salvage > p.best;
     p.salvage += salvage;
-    p.stats.kills += kills;
+    p.best = Math.max(p.best, salvage);
+    p.stats.kills += me ? me.k : 0;
     p.stats.games++;
-    let unlockedNew = false;
-    if (win && mode === 'story') {
-      p.stats.wins++;
-      if (!p.completed.includes(m.id)) p.completed.push(m.id);
-      if (m.id < 5 && p.unlocked <= m.id) {
-        p.unlocked = m.id + 1;
-        unlockedNew = true;
-      }
-    }
-    if (mode === 'endless') p.best[m.id] = Math.max(p.best[m.id] || 0, Math.floor(snap.th));
+    if (win) p.stats.wins++;
+    // the finale cutscene plays after a win against Patient Zero, and can be rewatched from then on
+    const finale = win && snap.rn && snap.rn.fz === 'patientzero';
+    if (finale) p.finale = true;
     this.save();
 
     $('#overlay-pause').classList.remove('show');
     this.endSession();
-    // the getaway cutscene: Ground Zero's story, or a run whose final boss was Patient Zero
-    const finale = (mode === 'story' && m.id === 5) || (mode === 'run' && snap.rn && snap.rn.fz === 'patientzero');
-    if (win && finale && !this.smoke) {
+    if (finale && !this.smoke) {
       // the getaway cutscene, with this team's survivors (yours first)
       const screen = this.screen;
       await playFinale(this, [me, ...snap.P.filter((q) => q !== me)].filter(Boolean).map((q) => q.c));
@@ -909,33 +884,41 @@ class App {
     }
     const title = $('#end-title');
     title.className = win ? 'win' : 'lose';
-    title.textContent = win ? (m.id === 5 && mode === 'story' ? 'YOU SURVIVED' : 'ESCAPED!') : mode === 'endless' ? `REACHED THREAT ${Math.floor(snap.th)}` : 'YOU DIED';
-    $('#end-text').textContent = mode === 'run'
-      ? win
-        ? `You got out of ${m.name} after ${snap.steps} objectives${mult > 1 ? `, with a ×${mult} Salvage multiplier from overtime` : ''}.`
-        : `The horde overran ${m.name} at threat ${Math.floor(snap.th)}.`
-      : win ? m.story.outro + (m.id === 5 ? ' — Thanks for playing DEAD GROUND.' : '') : mode === 'endless' ? `Best on ${m.name}: threat ${p.best[m.id]}` : `The horde overran ${m.name} at threat ${Math.floor(snap.th)}.`;
-    $('#end-stats').innerHTML = `<table><tr><th>Survivor</th><th>Character</th><th>Kills</th><th>Points earned</th><th>Downs</th><th>Revives</th></tr>
+    title.textContent = win ? (finale ? 'YOU SURVIVED' : 'ESCAPED!') : 'YOU DIED';
+    const rn = snap.rn || { n: 0, ot: 0 };
+    const ot = rn.ot ? ` and ${rn.ot} overtime objective${rn.ot > 1 ? 's' : ''}` : '';
+    $('#end-text').textContent = win
+      ? `You got out of ${m.name} after ${snap.steps} objectives${ot}, at threat ${Math.floor(snap.th)}.`
+      : `The horde overran your team at threat ${Math.floor(snap.th)}, after ${snap.steps} objectives.`;
+    $('#end-stats').innerHTML = `<table><tr><th>Survivor</th><th>Skill</th><th>Kills</th><th>Points earned</th><th>Downs</th><th>Revives</th></tr>
       ${snap.P.map((q) => `<tr><td>${esc(q.n)}</td><td>${charOf(q.c).name}</td><td>${q.k}</td><td>${q.er}</td><td>${q.dn}</td><td>${q.rvs}</td></tr>`).join('')}</table>`;
-    $('#end-reward').innerHTML = `+${salvage} Salvage earned (total ${p.salvage})${unlockedNew ? `<br>🔓 Unlocked: ${getMap(m.id + 1).name}` : ''}`;
+    // the breakdown: each part's count and Salvage (SCORE_PARTS order), then the total
+    const rows = SCORE_PARTS.map((k, i) => [SCORE_ROWS[k], sc[1 + i * 2] || 0, sc[2 + i * 2] || 0]).filter(([, n]) => n > 0);
+    $('#end-reward').innerHTML = `<table class="salv-table">${rows.map(([label, n, v]) => `<tr><td>${label}${n > 1 ? ' ×' + n : ''}</td><td>${v.toLocaleString()}</td></tr>`).join('')}
+      <tr class="total"><td>Salvage</td><td>${salvage.toLocaleString()}</td></tr></table>
+      ${best && salvage > 0 ? '<div>New best run!</div>' : `<div>Best run: ${p.best.toLocaleString()}</div>`}
+      <div class="end-seed">Seed ${session.opts.seed}</div>`;
     const buttons = [];
     const role = session.role;
     if (role === 'client') {
       buttons.push(['Back to Lobby', () => this.show('lobby')]);
       buttons.push(['Leave', () => this.leaveLobby()]);
     } else {
-      if (win && mode === 'story' && m.id < 5) {
-        buttons.push(['Next Map →', () => {
-          this.lobby.unlocked = Math.max(this.lobby.unlocked, m.id + 1);
-          this.lobby.mapId = m.id + 1;
-          this.toLobby();
-        }]);
-      }
       const guests = this.lobby && this.lobby.players.length > 1;
-      if (!guests) buttons.push([win ? 'Play Again' : 'Retry', () => {
-        this.lobby.unlocked = Math.max(this.lobby.unlocked, p.unlocked);
+      if (!guests) {
+        buttons.push(['New Run', () => {
+          this.lobby.seed = '';
+          this.toLobby();
+          this.lobbyStart();
+        }]);
+        buttons.push(['Replay Seed', () => {
+          this.lobby.seed = String(session.opts.seed);
+          this.toLobby();
+          this.lobbyStart();
+        }]);
+      } else buttons.push(['Replay Seed', () => {
+        this.lobby.seed = String(session.opts.seed);
         this.toLobby();
-        this.lobbyStart();
       }]);
       buttons.push(['Lobby', () => this.toLobby()]);
       buttons.push(['Main Menu', () => this.leaveLobby()]);
@@ -954,10 +937,9 @@ class App {
   toLobby() {
     if (this.lobby.kind === 'host') {
       this.clearReady(); // everyone readies up again for the next game
-      this.lobby.unlocked = Math.max(this.lobby.unlocked, this.profile.unlocked);
       this.net.toClients({ t: 'toLobby' });
       this.broadcastLobby();
-    } else this.lobby.unlocked = this.profile.unlocked;
+    }
     this.show('lobby');
   }
 }

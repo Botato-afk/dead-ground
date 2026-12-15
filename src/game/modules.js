@@ -94,7 +94,6 @@ function localCtx(base, world, T, size, rng, where) {
     clear: (x, z, w, d) => base.clear(...T.rect(x, z, w, d)),
     open: (x, z) => base.open(...T.cell(x, z).slice(0, 2)),
     free: (x, z, w = 1, d = 1) => base.free(...T.rect(x, z, w, d)),
-    door: (x, z, w, d, cost, label) => base.door(...T.rect(x, z, w, d), cost, label),
     loot: (kind, x, z, face = 's') => base.loot(kind, ...T.cell(x, z).slice(0, 2), T.side(face)),
     lootCar(x, z, horizontal = true, color) {
       const w = horizontal ? 4 : 2, d = horizontal ? 2 : 4;
@@ -224,15 +223,6 @@ export function findSlots(world, q) {
   return world.slots.filter((s) => s.tags.includes(tag) && (!area || s.area === area) && (!module || s.module === module));
 }
 
-// every slot query a story step makes
-export function stepQueries(step) {
-  const out = [];
-  if (step.type === 'collect') out.push(step.spots);
-  if (step.type === 'activate') out.push(...step.spots);
-  for (const k of ['spot', 'from', 'to']) if (step[k]) out.push(step[k]);
-  return out;
-}
-
 // ------------------------------------------------------------------ checks (tests and dev)
 // Everything wrong with an area-built world, as text. Build it with createWorld(map, { raw: true })
 // so slots are where their modules put them.
@@ -255,7 +245,7 @@ export function checkWorld(world) {
       if (shut.length) bad.push(`module ${m.id}: ${d.side} doorway opens onto ${shut.map((c) => c.join(',')).join(' ')}`);
     }
   });
-  // every slot on a free cell, and reachable on foot (debris doors count as open) from the first spawn
+  // every slot on a free cell, and reachable on foot from the first spawn
   const cellOf = (s) => Math.floor(s.z) * W + Math.floor(s.x);
   const reach = new Uint8Array(W * H);
   const sp = world.spots.playerSpawn[0];

@@ -4,7 +4,7 @@
 // rate and errors. Electron is launched with --stress=host or --stress=guest1..3.
 import { wait, checker, pct, avg } from './harness/util.mjs';
 import { autoAllocate, WEB } from './game/sim.js';
-import { registerBigWorld } from './harness/bigworld.js';
+import { openIn } from './harness/util.mjs';
 
 const PORT = 27031;
 const GUEST_CHARS = { guest1: 'doc', guest2: 'sparks', guest3: 'volt' };
@@ -76,8 +76,6 @@ export async function runStress(app, role, opts = {}) {
   }, 240000);
   const meter = frameMeter();
   try {
-    // every copy needs the big world: guests look the host's map up by id
-    if (opts.bigmap) report.map = registerBigWorld();
     if (role === 'host') await host(app, report, check, meter);
     else await guest(app, role, report, check, meter);
   } catch (e) {
@@ -103,9 +101,6 @@ async function host(app, report, check, meter) {
   const state = (label) => report.trace.push(`${label}: screen=${app.screen} session=${!!app.session} players=${app.session ? app.session.game.players.map((q) => q.id).join('/') : '-'} result=${app.session ? app.session.game.result : '-'} at ${Math.round(performance.now() / 1000)}s`);
   await app.hostLobby();
   check('hosting', app.lobby && app.lobby.kind === 'host');
-  app.setMode('endless');
-  if (report.map) app.lobby.unlocked = report.map;
-  app.selectMap(report.map || 5); // Ground Zero, the heaviest map (or the big test world)
   check('all 3 guests joined', await until(() => app.lobby.players.length === 4, 60000));
   report.joined = app.lobby.players.map((q) => q.name);
   app.lobbyStart();
@@ -115,9 +110,12 @@ async function host(app, report, check, meter) {
   check('game started', !!app.session);
   app.closeIntro();
   const s = app.session, g = s.game;
-  // threat 10 is a boss level in endless: the full team fights Patient Zero and the horde
-  g.setThreat(9.999);
+  // the full team fights Patient Zero and the horde in Ground Zero, the heaviest area
+  const gz = openIn(g.world, 'groundzero'); // a 3 x 3 block of open cells: one player per corner of its middle
+  for (const q of g.players) Object.assign(q, { x: gz.x + (q.id % 2) - 0.5, z: gz.z + (q.id >> 1) - 0.5 });
+  g.setThreat(10);
   g.calmT = 0;
+  g.spawnBossNear('patientzero');
   // everyone arrives with a few levels' worth of points: guests spend theirs over the network
   for (const q of g.players) q.webPts += 4;
   s.input.sample = () => {
