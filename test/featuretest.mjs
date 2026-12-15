@@ -1,6 +1,6 @@
 // Focused checks for individual mechanics (forge levels, weapons, upgrades, downs).
 import { DT, check, done, makeGame, idle, tick, scripted } from './helpers.mjs';
-import { FARM_ID, findSlots } from '../dist/testkit.mjs';
+import { FARM_ID, findSlots, THREAT, TEAM_XP } from '../dist/testkit.mjs';
 
 // FARM: the test farm (most checks); ZONE: the game's map (its forges, every kind of container)
 const FARM = FARM_ID, ZONE = 1;
@@ -380,7 +380,7 @@ const run = (g, seconds, input) => tick(g, { seconds, input });
   p.x = drop.x;
   p.z = drop.z;
   run(g, 0.1);
-  check('finishing a step raises the threat a step and starts a calm', g.stepIdx === 1 && g.threat - t > 0.99 && g.calmT > 14, `step ${g.stepIdx}, threat ${t.toFixed(2)} -> ${g.threat.toFixed(2)}`);
+  check('finishing a step raises the threat a step and starts a calm', g.stepIdx === 1 && g.threat - t > THREAT.step - 0.01 && g.calmT > 14, `step ${g.stepIdx}, threat ${t.toFixed(2)} -> ${g.threat.toFixed(2)}`);
   check('the calm holds off new spawns', (() => { const n = g.zombies.length; run(g, 5); return g.zombies.length <= n; })());
   // timed sequence: one station done, the other left too long -> both reset
   g.ss.stations[0].prog = 1;
@@ -593,7 +593,8 @@ const run = (g, seconds, input) => tick(g, { seconds, input });
   check('zombie damage scales with threat', Math.abs(b.damage / a.damage - 1.4) < 1e-9 && c.damage === a.damage * 2 && boss.damage === boss.def.damage);
 }
 
-// co-op XP: a teammate's kill gives full XP within 12m of it, fading to a quarter by 48m
+// co-op XP: a teammate's kill gives full XP within 12m of it, fading to a quarter by 48m; a kill's
+// XP is first divided by 1 + TEAM_XP.split per player past the first
 {
   const g = makeGame({ seed: 4, chars: ['brick', 'volt'], quiet: true });
   const [a, b] = g.players;
@@ -609,7 +610,8 @@ const run = (g, seconds, input) => tick(g, { seconds, input });
   const rank = b.rank;
   g.killZombie(zb, a, 'bullet');
   const got = b.xp + (b.rank > rank ? 1e6 : 0);
-  check('co-op XP: full within 12m of a teammate\'s kill, a quarter beyond 48m', shares.join() === '100,100,63,25,25' && got === Math.round(zb.def.points / 5), `${shares}, got ${got}`);
+  const want = Math.round(zb.def.points / 5 / (1 + TEAM_XP.split));
+  check('co-op XP: full within 12m of a teammate\'s kill, a quarter beyond 48m, split for the team', shares.join() === '100,100,63,25,25' && got === want, `${shares}, got ${got} of ${want}`);
 }
 
 done();

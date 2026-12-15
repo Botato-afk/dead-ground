@@ -43,8 +43,10 @@ export const SKILLS = {
 export const SKILL_IDS = Object.keys(SKILLS);
 
 // XP needed to go from in-run level `rank` to the next. Each level-up gives one web point.
+// Fitted with npm run budget (docs/progression-design.md, the skill point targets).
+export const XP_CURVE = { base: 200, step: 145 };
 export function xpForLevel(rank) {
-  return 70 + rank * 50;
+  return XP_CURVE.base + rank * XP_CURVE.step;
 }
 
 // Zombie-facing numbers (skill damage, wall and turret HP, field burn) grow 10% per threat level.

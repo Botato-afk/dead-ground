@@ -16,11 +16,11 @@ import { moveCircle, cellBlocked, bulletBlocked, circleBlocked, rayGrid, hasLOS,
 export { MAPS, getMap, createWorld, mulberry32, findSlots, checkWorld };
 export { MODULES } from '../data/modules/index.js';
 export { AREAS } from '../data/areas.js';
-export { RUN, REWARDS, makeObjective, areaAt, SCORE, SCORE_PARTS } from './run.js';
-export { WEAPONS, LOOT, lootLevel, lootLuck, gunWeight } from '../data/weapons.js';
+export { RUN, REWARDS, OBJ, makeObjective, areaAt, SCORE, SCORE_PARTS } from './run.js';
+export { WEAPONS, LOOT, lootLevel, lootLuck, gunWeight, rollRarity } from '../data/weapons.js';
 export { threatScale } from '../data/skills.js';
 export * as WEB from '../data/web.js';
-export { SKILLS, SKILL_IDS } from '../data/skills.js';
+export { SKILLS, SKILL_IDS, xpForLevel, XP_CURVE } from '../data/skills.js';
 export { quickPickOffer, laneOf, botPick, autoAllocate } from './webfx.js'; // level-up cards (client and bots)
 export { cullSnapshot, expandSnapshot, outOfReach, CULL_R } from './netsnap.js'; // what guests are sent
 export const ZTYPES = Object.keys(ZOMBIES);
@@ -32,8 +32,13 @@ const ZOMBIE_SPEED_CAP = BASE_SPEED * 0.9;
 // weapon stats with a player's reserve-ammo bonus: stats object -> (multiplier -> stats)
 const WSTAT_CACHE = new WeakMap();
 const STATE_CODE = { alive: 0, down: 1, dead: 2 };
-// co-op XP for a teammate's kill: the base share far away, all of it within full metres
-const TEAM_XP = { base: 0.25, full: 12, fade: 48 };
+// co-op XP for a teammate's kill: the base share far away, all of it within full metres. A kill's
+// XP is first divided by 1 + split per player past the first: a team kills more (objectives ask
+// for more kills, more zombies come), and a run should level about as fast solo as in co-op.
+export const TEAM_XP = { base: 0.25, full: 12, fade: 48, split: 0.3 };
+// kill XP by the danger tier of the area the kill is in (index = tier): the dangerous areas are
+// where you level, so voting for them pays (on maps without areas, tier 1)
+export const AREA_XP = [1, 1, 1.1, 1.8, 2.2];
 // Threat: how dangerous the run is right now (docs/progression-design.md). It rises a step with
 // every objective done and creeps up over time, so waiting around isn't free. It replaces rounds:
 // zombies come continuously, objectives with a horde push harder, a roaming pack turns up every so
@@ -45,7 +50,7 @@ const TEAM_XP = { base: 0.25, full: 12, fade: 48 };
 //   respawn      seconds a player who gave up waits, at most (an objective done brings them back sooner)
 //   giveUp       seconds a downed player holds E to give up
 export const THREAT = {
-  start: 1, step: 1, creep: 0.25,
+  start: 1, step: 0.75, creep: 0.25,
   calm: 15, firstCalm: 8, ambient: 0.75, roam: [75, 120], pack: 0.35,
   respawn: 60, giveUp: 2,
 };
@@ -1298,8 +1303,10 @@ export class Game {
     // Salvage: bosses and minibosses are called out, kills just add up
     if (z.boss || z.mini) addScore(this, 'bosses', z.def.points * SCORE.boss, z.def.name);
     else addScore(this, 'kills', z.def.points * SCORE.kill);
-    // XP: killer gets full, teammates a share (bosses: everyone gets full)
-    const xp = Math.round(z.def.points / 5);
+    // XP: killer gets full, teammates a share (bosses: everyone gets full, undivided), more in
+    // dangerous areas
+    const tierXp = AREA_XP[this.tierAt(z.x, z.z)] || 1;
+    const xp = Math.round((z.def.points / 5) * tierXp / (z.boss || z.mini ? 1 : 1 + TEAM_XP.split * (this.players.length - 1)));
     for (const q of this.players) {
       if (q === p || z.boss || z.mini) this.gainXp(q, xp);
       else this.gainXp(q, this.teamXp(xp, q, z));
@@ -3948,7 +3955,10 @@ export class Game {
       ss.got = 0;
       ss.need = step.count;
     } else if (step.type === 'deliver') {
-      const a = at(step.from);
+      // a run's delivery can be several trips, each from its own pickup (step.froms)
+      ss.froms = step.froms || [step.from];
+      ss.trip = 0;
+      const a = at(ss.froms[0]);
       this.dropItem(step.item, step.label, a.x, a.z);
       ss.carrier = -1;
       ss.zone = { ...at(step.to), r: step.radius };
@@ -4086,7 +4096,14 @@ export class Game {
           this.emit({ k: 'note', p: -1, s: 'The ' + step.label + ' was dropped!' });
           ss.carrier = -1;
         } else if (dist2(c.x, c.z, ss.zone.x, ss.zone.z) < ss.zone.r * ss.zone.r) {
-          this.completeStep();
+          if (++ss.trip >= ss.froms.length) this.completeStep();
+          else {
+            // the next load waits at the next pickup
+            const n = this.pickSlot(ss.froms[ss.trip]);
+            this.dropItem(step.item, step.label, n.x, n.z);
+            ss.carrier = -1;
+            this.emit({ k: 'note', p: -1, s: `${step.label} delivered: ${ss.trip} of ${ss.froms.length}` });
+          }
         }
         break;
       }
@@ -4184,6 +4201,7 @@ export class Game {
         o.prog = 'Pick up the ' + step.label;
         for (const k of this.pickups) if (k.kind === 'item') o.mk.push([k.x, k.z, 0]);
       }
+      if (ss.froms.length > 1) o.prog = `${ss.trip + 1} / ${ss.froms.length}: ` + o.prog;
     } else if (step.type === 'escort') {
       o.prog = Math.min(99, Math.floor((ss.done / (ss.len || 1)) * 100)) + '%' + (ss.near ? '' : ' — stay close to keep it moving');
       o.zone = [r2(ss.pos.x), r2(ss.pos.z), step.radius];

@@ -1,6 +1,6 @@
 // Headless simulation test: bots play runs on the map and the test farm, and a sandbox game, and we check
 // that nothing throws, a run can be won, and snapshots serialize.
-import { mulberry32, WEB, botPick, FARM_ID } from '../dist/testkit.mjs';
+import { mulberry32, WEB, botPick, FARM_ID, xpForLevel } from '../dist/testkit.mjs';
 import { DT, CHARS, result, done, makeGame, tick, nearestZombie } from './helpers.mjs';
 
 // The bots' random choices are seeded per scenario (from its name) so every run plays the same game.
@@ -128,7 +128,8 @@ for (const m of [{ id: 1 }, { id: FARM_ID }]) {
   const g = makeGame({ seed: 4, chars: [null] });
   const p = g.players[0];
   const neutral = p.skill === null && p.char === 'survivor' && p.maxCharges === 0 && p.webPts === 0;
-  g.gainXp(p, 1000);
+  // exactly four levels' worth (the curve is tuned: don't hard-code it)
+  g.gainXp(p, [1, 2, 3, 4].reduce((n, r) => n + xpForLevel(r), 0));
   const pts = p.webPts, ranks = p.rank - 1;
   const second = WEB.takeable(new Set(['hub', WEB.ROOT_ID.rook]), 'rook')[0];
   g.setInput(0, { mx: 0, mz: 0, ax: 0, az: 0, acts: { alloc: [WEB.ROOT_ID.rook] } });

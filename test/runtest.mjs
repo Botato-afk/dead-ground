@@ -1,7 +1,7 @@
 // Run mode (src/game/run.js): objectives drawn from area templates, the team vote, rewards, the
 // finale, overtime and evac. Most checks play the test farm (Farmstead + Woods & Graveyard); the
 // last ones, the game's nine-area map.
-import { RUN, REWARDS, makeObjective, areaAt, cullSnapshot, FARM_ID, SCORE, WEAPONS, LOOT, lootLevel, gunWeight, threatScale } from '../dist/testkit.mjs';
+import { RUN, THREAT, OBJ, AREA_XP, REWARDS, makeObjective, areaAt, cullSnapshot, FARM_ID, SCORE, WEAPONS, LOOT, lootLevel, gunWeight, threatScale } from '../dist/testkit.mjs';
 import { check, done, makeGame, tick, idle } from './helpers.mjs';
 
 const runGame = (n = 1, seed = 7, mapId = FARM_ID) => makeGame({ mapId, mode: 'run', seed, chars: ['volt', 'doc', 'brick', 'rook'].slice(0, n), names: (i) => 'P' + i });
@@ -136,7 +136,7 @@ const finish = (g) => {
   finish(g);
   check('an objective done gives points and XP', p.points - pts === RUN.points(tier) && p.xp + p.rank * 1e6 > xp, `+${p.points - pts}`);
   check('...its featured rewards (a skill point each, supplies)', q.webPts === wp + 1 && p.weapons[0].reserve > 0 && p.hp === p.maxHp);
-  check('...a threat step and a calm', g.threat - t > 0.99 && g.calmT > 14);
+  check('...a threat step and a calm', g.threat - t > THREAT.step - 0.01 && g.calmT > 14);
   check('...and the next vote', !!g.run.vote && g.run.n === 1 && !g.step);
   check('the objective just done isn\'t offered again in the same place', g.run.vote.offers.every((o) => o.area + ':' + o.step.id !== g.run.last));
 }
@@ -173,14 +173,15 @@ const finish = (g) => {
 {
   const g = runGame(1, 11);
   const seen = [];
-  for (let k = 0; k < 8; k++) {
+  const before = RUN.finaleFrom - 1, forced = RUN.finaleForced - 1; // objectives done when it's offered / forced
+  for (let k = 0; k < forced; k++) {
     seen.push(offerSlots(g));
     voteAll(g, 0);
     finish(g);
   }
-  check('the finale isn\'t offered for the first 4 objectives', seen.slice(0, 4).every((s) => s === 'left,middle,right'), seen.slice(0, 4).join(' | '));
-  check('...then is a fourth option', seen.slice(4).every((s) => s === 'left,middle,right,finale'), seen.slice(4).join(' | '));
-  check('after 8 objectives the finale is forced', !g.run.vote && g.run.phase === 'finale' && g.step.type === 'boss' && g.step.zombie === 'harvester');
+  check(`the finale isn't offered for the first ${before} objectives`, seen.slice(0, before).every((s) => s === 'left,middle,right'), seen.slice(0, before).join(' | '));
+  check('...then is a fourth option', seen.slice(before).every((s) => s === 'left,middle,right,finale'), seen.slice(before).join(' | '));
+  check(`after ${forced} objectives the finale is forced`, !g.run.vote && g.run.phase === 'finale' && g.step.type === 'boss' && g.step.zombie === 'harvester');
   check('the finale is in the final boss\'s home area', g.step.area === 'farmstead');
   finish(g);
   check('the final boss down opens evac: overtime, with evac on every vote', g.run.phase === 'overtime' && offerSlots(g) === 'left,middle,right,evac', offerSlots(g));
@@ -201,12 +202,12 @@ const finish = (g) => {
 {
   // choosing the finale early
   const g = runGame(1, 3);
-  for (let k = 0; k < 4; k++) {
+  for (let k = 0; k < RUN.finaleFrom - 1; k++) {
     voteAll(g, 0);
     finish(g);
   }
   voteAll(g, 3);
-  check('the finale can be chosen from the 5th objective', g.run.phase === 'finale' && g.step.zombie === 'harvester');
+  check(`the finale can be chosen from objective ${RUN.finaleFrom}`, g.run.phase === 'finale' && g.step.zombie === 'harvester');
   check('the boss waits for the calm to end', g.ss.waiting && !g.zombies.some((z) => z.type === 'harvester'));
   tick(g, { seconds: 16, keepAlive: true });
   check('...then tears out', g.zombies.some((z) => z.type === 'harvester'));
@@ -227,6 +228,43 @@ const finish = (g) => {
   }
   check('on the map: runs start in a tier 1 area; left stays, middle goes next door, right goes somewhere dangerous', ok, bad || [...starts].join(', '));
   check('...and both outskirts get to be the start', starts.size === 2, [...starts].join(', '));
+}
+
+// ------------------------------------------------------------ objective lengths: the text says the numbers
+{
+  const g = runGame(1, 5, 1);
+  const bad = [];
+  let n = 0;
+  for (const a of g.world.areas) {
+    for (const t of a.objectives || []) {
+      const st = makeObjective(g, a, t);
+      if (!st) continue;
+      n++;
+      const words = st.card + ' ' + st.text;
+      if (/[{}]|undefined/.test(words)) bad.push(`${a.key}/${t.id}: ${words}`);
+      for (const k of ['count', 'time', 'timeLimit']) {
+        // scaled, the template's own number must be gone from the text (a text needn't name it at all)
+        if (st[k] !== undefined && st[k] !== t[k] && new RegExp('\\b' + t[k] + '\\b').test(words)) bad.push(`${a.key}/${t.id}: says ${k} ${t[k]}, is ${st[k]}: "${words}"`);
+      }
+    }
+  }
+  check('no objective text states a number its length scaling changed', n > 40 && bad.length === 0, bad.slice(0, 3).join('; ') || `${n} objectives`);
+  const hold = makeObjective(g, g.world.areas.find((q) => q.key === 'farmstead'), { id: 't', type: 'defend', spot: 'defend', radius: 6, time: 40, text: 'Hold for {time} seconds.' });
+  check('defend timers scale by OBJ.time, to the nearest 5 s', hold.time === Math.round((40 * OBJ.time) / 5) * 5 && hold.text === `Hold for ${hold.time} seconds.`, hold.text);
+}
+
+// ------------------------------------------------------------ XP: the dangerous areas are where you level
+{
+  const g = runGame(1, 6, 1);
+  const [p] = g.players;
+  const xpAt = (x, z) => {
+    const before = p.xp + p.rank * 1e6;
+    g.damageZombie(g.spawnZombie('walker', x, z, false), 1e9, p.id, 'bullet');
+    return p.xp + p.rank * 1e6 - before;
+  };
+  p.xp = 0;
+  const safe = xpAt(36, 180), gz = xpAt(108, 108);
+  check('a kill at Ground Zero gives AREA_XP[4] times a Farmstead kill\'s XP', g.tierAt(108, 108) === 4 && Math.abs(gz / safe - AREA_XP[4]) < 0.15, `${safe} xp vs ${gz} xp`);
 }
 
 // ------------------------------------------------------------ loot: anything anywhere, rarer the safer

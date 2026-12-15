@@ -20,13 +20,27 @@ import { threatScale } from '../data/skills.js';
 
 export const RUN = {
   vote: 10, // seconds to vote; if nobody votes, the left offer
-  finaleFrom: 5, // the finale is offered from the 5th objective on...
-  finaleForced: 9, // ...and is the only choice for the 9th
+  finaleFrom: 7, // the finale is offered from the 7th objective on...
+  finaleForced: 10, // ...and is the only choice for the 10th
   huntChance: 0.15, // a vote offers a hunt of a boss in its home area this often
   danger: 3, // areas this dangerous are "the most dangerous areas" (right offers)
   mult: [1, 1.25, 1.5, 2, 2.5, 3], // Salvage multiplier by overtime links done (provisional)
   points: (tier) => 250 + 100 * (tier - 1),
-  xp: (tier) => 40 + 30 * tier,
+  xp: (tier) => 100 + 250 * (tier - 1), // per objective: the dangerous areas are where the levels are
+};
+
+// How long objectives run: the templates' numbers (src/data/areas*) times these, and their texts
+// say the result ({count}, {time}, {limit}). Tuned with npm run budget toward about 2 minutes an
+// objective, walking there included.
+export const OBJ = {
+  time: 3.5, // defend timers
+  hunt: 3, // kills for a hunt...
+  souls: 2, // ...and for a soul collector (only kills inside its circle count)...
+  countTeam: 0.35, // ...plus this share for each player past the first
+  collect: 2.5, // items to collect (no more than the area has places for)
+  hold: 4, // seconds held on each station; a time limit between stations grows like a defend timer, plus the extra hold
+  escort: 0.6, // escort speed
+  trips: 3, // loads a delivery hauls, each from its own pickup (fewer if the area has fewer)
 };
 
 // featured rewards: two per offer, on top of points and XP. Bargains come with the economy rethink.
@@ -65,6 +79,22 @@ function placeName(g, s) {
 
 // A story step for template t in area a, its places drawn from the area's slots; null if the area
 // can't host it (too few slots with the tags it needs).
+// "a", "a and b", "a, b and c"
+const listOf = (xs) => (xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs.at(-1));
+
+// a template's numbers times OBJ (a boss step's count is how many bosses: left alone)
+function lengthen(step, t, players) {
+  const r5 = (v) => Math.round(v / 5) * 5;
+  if (t.type === 'defend' || t.type === 'survive') step.time = r5(t.time * OBJ.time);
+  else if (t.type === 'hunt' || t.type === 'souls') step.count = Math.round(t.count * OBJ[t.type] * (1 + OBJ.countTeam * (players - 1)));
+  else if (t.type === 'collect') step.count = Math.round(t.count * OBJ.collect);
+  else if (t.type === 'escort') step.speed = +(t.speed * OBJ.escort).toFixed(2);
+  else if (t.type === 'activate') {
+    step.hold = Math.round(t.hold * OBJ.hold);
+    if (t.timeLimit) step.timeLimit = r5(t.timeLimit * OBJ.time + (step.hold - t.hold) * t.spots.length);
+  }
+}
+
 export function makeObjective(g, a, t) {
   const rng = g.rng;
   const slots = (tag) => findSlots(g.world, { tag, area: a.key });
@@ -74,10 +104,12 @@ export function makeObjective(g, a, t) {
     return c.length ? c[rng.int(0, c.length - 1)] : null;
   };
   const step = { ...t, area: a.key };
+  lengthen(step, t, g.players.length);
   if (t.type === 'collect') {
-    const c = rng.shuffle([...slots(t.spots)]).slice(0, t.count);
-    if (c.length < t.count) return null;
-    step.spots = c;
+    const all = slots(t.spots);
+    if (all.length < t.count) return null;
+    step.count = Math.min(step.count, all.length);
+    step.spots = rng.shuffle([...all]).slice(0, step.count);
   } else if (t.type === 'activate') {
     const chosen = [];
     for (const tag of t.spots) {
@@ -86,7 +118,20 @@ export function makeObjective(g, a, t) {
       chosen.push(s);
     }
     step.spots = chosen;
-  } else if (t.type === 'deliver' || t.type === 'escort') {
+  } else if (t.type === 'deliver') {
+    // the drop-off, then a pickup for each trip, all apart from each other
+    step.to = pick(t.to);
+    if (!step.to) return null;
+    step.froms = [];
+    for (let i = 0; i < OBJ.trips; i++) {
+      const f = pick(t.from, [step.to, ...step.froms]);
+      if (!f) break;
+      step.froms.push(f);
+    }
+    if (!step.froms.length) return null;
+    step.from = step.froms[0];
+    step.trips = step.froms.length;
+  } else if (t.type === 'escort') {
     step.from = pick(t.from);
     step.to = step.from && pick(t.to, [step.from]);
     if (!step.to) return null;
@@ -106,7 +151,12 @@ export function makeObjective(g, a, t) {
       .replaceAll('{from}', step.from ? placeName(g, step.from) : '')
       .replaceAll('{to}', step.to ? placeName(g, step.to) : '')
       .replaceAll('{area}', a.name)
-      .replaceAll('{boss}', t.zombie ? ZOMBIES[t.zombie].name : '');
+      .replaceAll('{boss}', t.zombie ? ZOMBIES[t.zombie].name : '')
+      .replaceAll('{places}', Array.isArray(step.spots) ? listOf(step.spots.map((s) => placeName(g, s))) : '')
+      .replaceAll('{trips}', step.trips)
+      .replaceAll('{count}', step.count)
+      .replaceAll('{time}', step.time)
+      .replaceAll('{limit}', step.timeLimit);
   step.card = fill(t.card || t.text);
   step.text = fill(t.text);
   return step;

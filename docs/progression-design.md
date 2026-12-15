@@ -44,6 +44,8 @@ The per-run skill web (`docs/skill-web-design.md`) assumes a roguelike run that 
   - **At the finale, playing safe:** about 14–15. That's the signature, a sidegrade and the first capstone: a clear build, with most of the sector still untaken.
   - **At the finale, playing risky:** 4–6 more (about 18–21), from danger offers and boss hunts, which always include a skill point. A second capstone comes into reach, but risk doesn't buy a whole extra capstone.
   - **Overtime:** the second capstone (about 20) on a safe route too.
+  - **What counts (decided 2026-12-15):** levels and vote rewards. Any offer may still carry a skill point. Upgrade Machine picks are left out of the target until the economy rethink, and come on top.
+  - **Run length, measured by bots (decided 2026-12-15):** 15–18 minutes to escape. Bots don't loot, shop or die, so real runs should land at 20–25.
 - **Sources of variety, first pass:**
   - route choice: pick what comes next from options that show their reward;
   - an objective pool;
@@ -198,7 +200,15 @@ The per-run skill web (`docs/skill-web-design.md`) assumes a roguelike run that 
      - **Profile:** Salvage total, best run, runs played. The finale cutscene's lobby button unlocks on a Patient Zero win (or an old profile that beat Ground Zero's story).
      - The trailer recorder is deleted. The finale recorder (`--finale`) lives in `src/finalerec.js`.
      - `scripts/budget.mjs` still plays the old stories and has nothing to play until step 7 rebuilds it.
-  7. **Budget harness on the new mode,** and tuning to the 20–25 minute run and the skill point milestones above. The harness reports points at the signature, the finale and overtime, for safe and risky voting.
+  7. **Budget harness on the new mode,** and tuning to the 20–25 minute run and the skill point milestones above. The harness reports points at the signature, the finale and overtime, for safe and risky voting. **In progress:**
+     - `npm run budget` (`scripts/budget.mjs`): seeded bots play whole runs on the map (solo and 4-player, three aim tiers, safe and risky voting, 3 seeds). They walk to objectives along a path field, deal with zombies in their way, break a boss's drain, play 3 overtime objectives and leave. They're invulnerable, top up ammo, and find one gun per objective instead of looting; they don't use the forge, box, perks or machine. A run that doesn't finish reports what it was stuck on.
+     - **Structure (decided):** the finale is offered from the 7th objective and forced at the 10th (`RUN`); threat rises 0.75 per objective (`THREAT.step`).
+     - **Objective length:** `OBJ` in `src/game/run.js` scales the templates' numbers: defend timers and activate time limits ×3.5, holds ×4, hunt kills ×3, soul kills ×2, collections ×2.5 (no more than the area has places), escorts at 0.6 speed, and kill counts +35% per player past the first. Template texts say `{count}`, `{time}`, `{limit}`, `{trips}` and `{places}`, filled from the scaled numbers.
+     - **Multi-part objectives (decided):** deliveries are 3 trips (`OBJ.trips`) to one drop-off, each from its own pickup. The single-station repairs (Farmstead, Woods, Whiteout, the Wilds' fires) are three stations.
+     - **XP:** `XP_CURVE` in `src/data/skills.js` is 200 + 145 per level. A kill's XP is divided by 1 + 0.3 per player past the first (`TEAM_XP.split`), so co-op levels as fast as solo. An objective's XP rises with its area's tier: 100 + 250 per tier above 1 (`RUN.xp`).
+     - **Risky voting pays in XP (decided 2026-12-15):** a kill's XP is multiplied by the danger tier of the area it's in (`AREA_XP` in `sim.js`): ×1 in tier 1, ×1.1 in tier 2, ×1.8 in tier 3, ×2.2 at Ground Zero. Vote rewards are unchanged.
+     - **Measured (2026-12-15, medians over 3 seeds):** at the finale, about 15 points voting safe (solo 14–16, 4-player 12–16; target 14–15), and about 5 more voting risky (+3 to +7; target 4–6). After 3 overtime objectives, 22–28 safe and 26–30 risky (target about 20). The finale comes at 7–13 minutes. Objective 2 is at 3–9 points, not 3: with vote rewards as they are (2 by then) and XP coming in at a steady rate, 3 would need early levels dearer than late ones.
+     - **Open:** runs are about 25% short of 15–18 minutes to escape, partly because bots don't use the economy (weaker guns, but no time spent shopping either). Boss hunts take 30–40 seconds; giving bosses +10% HP per threat level made solo boss fights unwinnable for bots without the economy, so it was reverted. Revisit both once bots shop, or after playtests.
 
   Steps 1 and 2 can run in parallel.
 
