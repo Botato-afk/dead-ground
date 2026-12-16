@@ -13,6 +13,7 @@ import { heldFromWire, modsFor } from './data/web.js';
 import { cullSnapshot, expandSnapshot } from './game/netsnap.js';
 import { quickPickOffer } from './game/webfx.js';
 import { WebView } from './ui/webview.js';
+import { Telemetry, telemetryOn } from './telemetry.js';
 
 const STEP = 1 / 60;
 const SNAP_INTERVAL = 50; // ms
@@ -44,6 +45,7 @@ export class Session {
     // skill-web quick pick: the node ids on offer (empty = hidden), and the point count it was
     // dismissed at with Esc (it comes back when another point arrives)
     this.offer = [];
+    this.pickArmed = null; // the card a first press picked out (a second press takes it)
     this.offerKey = '';
     this.offerHiddenAt = -1;
     this.webKey = '';
@@ -74,6 +76,8 @@ export class Session {
       });
       this.world = this.game.world;
       this.snap = this.game.snapshot();
+      // dev playtests are recorded (src/telemetry.js)
+      if (telemetryOn(this.app, this.role)) this.tele = new Telemetry(this);
     }
     this.renderer = new Renderer(container);
     this.renderer.shakeEnabled = this.app.profile.settings.shake;
@@ -110,6 +114,7 @@ export class Session {
   }
 
   stop() {
+    if (this.tele) this.tele.close();
     this.running = false;
     cancelAnimationFrame(this.raf);
     if (this.input) this.input.dispose();
@@ -123,6 +128,11 @@ export class Session {
   // code: e.code with left/right modifiers merged (see keybinds.js). Called on keydown and keyup.
   onKey(e, code) {
     const down = e.type === 'keydown';
+    // F8 (dev playtests): mark this moment, with a screenshot and a note
+    if (code === 'F8' && this.tele) {
+      if (down && !e.repeat) this.tele.mark();
+      return true;
+    }
     if (code === 'Escape' && down && !e.repeat) {
       // Esc closes the skill web or the big map first, then sets the quick pick aside (the point
       // stays banked), then works as pause
@@ -184,9 +194,16 @@ export class Session {
   }
 
   // take quick-pick card i (1-based)
+  // the first press arms it, a second press of the same card takes it (a stray number key or
+  // click mid-fight only arms one)
   pick(i) {
     const id = this.offer[i - 1];
-    if (id) this.takeNode(id);
+    if (!id) return;
+    if (this.pickArmed === id) this.takeNode(id);
+    else {
+      this.pickArmed = id;
+      this.app.audio.play('pickup');
+    }
   }
 
   // spend a point on a web node (quick pick or the web overlay)
@@ -196,6 +213,8 @@ export class Session {
       const p = this.game.players.find((q) => q.id === this.localId);
       if (p) this.game.allocate(p, id);
     }
+    if (this.tele) this.tele.offerTaken(this.offer, id);
+    this.pickArmed = null;
     // hide the cards until a snapshot shows the pick landed, so a double press can't spend twice
     this.offer = [];
     this.pickedAt = { web: this.webKey, t: performance.now() };
@@ -232,6 +251,7 @@ export class Session {
     if (key === this.offerKey) return;
     this.offerKey = key;
     this.offer = show ? quickPickOffer(this.held, me.sk) : [];
+    this.pickArmed = null;
   }
 
   setPaused(p) {
@@ -268,7 +288,8 @@ export class Session {
       const inp = this.input.sample(aim);
       this.game.setInput(this.localId, inp);
       // solo: the world pauses while the skill-web quick pick or the web overlay is up
-      const choosing = this.role === 'solo' && (this.offer.length > 0 || this.web.open);
+      // (not while a run vote hides the quick pick: the vote's timer has to run)
+      const choosing = this.role === 'solo' && ((this.offer.length > 0 && !(this.snap && this.snap.V)) || this.web.open);
       let n = 0;
       if (!this.paused && !choosing) {
         this.acc += dt;
@@ -292,6 +313,7 @@ export class Session {
       }
       snap = this.snap;
       events = this.game.drainEvents();
+      if (this.tele) this.tele.frame(events, dt);
       if (this.role === 'host') {
         this.netEvents.push(...events);
         if (now - this.lastSnapSend >= SNAP_INTERVAL) {
@@ -370,6 +392,7 @@ export class Session {
     this.updateWeb(me);
     // the overlay replaces the cards while it's open, and a run vote comes first
     this.hud.offer = this.web.open || (this.snap && this.snap.V) ? [] : this.offer;
+    this.hud.offerArmed = this.pickArmed;
     const pos = view.localPos || me;
     if (pos) {
       this.app.audio.listener.x = pos.x;
@@ -451,6 +474,9 @@ export class Session {
           break;
         case 'nuke':
           a.play('boom');
+          break;
+        case 'kaboom':
+          if (e.f) a.play('boom');
           break;
         case 'roam':
           a.play('wave');

@@ -26,14 +26,15 @@ export function done() {
 // (null: a plain survivor who hasn't levelled up yet). points: spare web points, a number or one
 // per player. names: a list or (i) => name, or none (the sim's default). quiet: round 5 with no
 // waves coming. Tests play the sandbox (no objectives) on the test farm unless they ask otherwise.
-export function makeGame({ mapId = FARM_ID, mode = 'sandbox', seed, chars = ['brick'], points = 0, names, quiet = false } = {}) {
+// map: a map definition to play instead of mapId (the empty test maps, plainMap)
+export function makeGame({ mapId = FARM_ID, map, mode = 'sandbox', seed, chars = ['brick'], points = 0, names, quiet = false } = {}) {
   const players = chars.map((skill, id) => ({
     id,
     name: typeof names === 'function' ? names(id) : names && names[id],
     skill,
     points: Array.isArray(points) ? points[id] : points,
   }));
-  const g = new Game({ mapId, mode, seed, players });
+  const g = new Game({ mapId, map, mode, seed, players });
   if (quiet) {
     // threat 5 (the old round 5), held there: no creep, and a calm that never ends (no spawns)
     g.setThreat(5);

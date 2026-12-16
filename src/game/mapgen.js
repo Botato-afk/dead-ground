@@ -4,6 +4,30 @@ import { mulberry32 } from './rng.js';
 import { addSlot, withShapes } from './builders.js';
 import { buildAreas } from './modules.js';
 
+// the cells a trail of this width covers (a cell whose middle is within half the width of it)
+export function trailCells(points, width, W, H) {
+  const out = [];
+  const seen = new Set();
+  const segDist = (px, pz, ax, az, bx, bz) => {
+    const dx = bx - ax, dz = bz - az, l = dx * dx + dz * dz;
+    const t = l ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l)) : 0;
+    return Math.hypot(px - ax - t * dx, pz - az - t * dz);
+  };
+  for (let k = 1; k < points.length; k++) {
+    const [ax, az] = points[k - 1], [bx, bz] = points[k];
+    for (let z = Math.floor(Math.min(az, bz) - width); z <= Math.max(az, bz) + width; z++) {
+      for (let x = Math.floor(Math.min(ax, bx) - width); x <= Math.max(ax, bx) + width; x++) {
+        if (x < 0 || z < 0 || x >= W || z >= H || seen.has(z * W + x)) continue;
+        if (segDist(x + 0.5, z + 0.5, ax, az, bx, bz) < width / 2) {
+          seen.add(z * W + x);
+          out.push([x, z]);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 // raw: leave slots where they were put instead of moving each to the nearest free cell (tests use it
 // to check that modules put their slots on free cells in the first place)
 export function createWorld(mapDef, { raw = false } = {}) {
@@ -80,6 +104,20 @@ function makeCtx(world, rng) {
     open(x, z) {
       return inb(x, z) && grid[z * W + x] === 0;
     },
+    // whether a w x d block at (x, z) would leave a free cell squeezed between it and something
+    // else: a one-cell gap looks open but is barely wider than a player. Filler either touches
+    // what's beside it or leaves two cells.
+    roomy(x, z, w = 1, d = 1) {
+      const inBlock = (i, j) => i >= x && i < x + w && j >= z && j < z + d;
+      const shut = (i, j) => !inb(i, j) || grid[j * W + i] !== 0 || inBlock(i, j);
+      for (let j = z - 1; j <= z + d; j++) {
+        for (let i = x - 1; i <= x + w; i++) {
+          if (inBlock(i, j) || shut(i, j)) continue;
+          if ((shut(i - 1, j) && shut(i + 1, j)) || (shut(i, j - 1) && shut(i, j + 1))) return false;
+        }
+      }
+      return true;
+    },
     free(x, z, w = 1, d = 1) {
       for (let j = z; j < z + d; j++) {
         for (let i = x; i < x + w; i++) {
@@ -120,19 +158,22 @@ function makeCtx(world, rng) {
       world.decor.push({ kind: 'pond', x: cx, z: cz, rx, rz });
       ctx.reserve(Math.floor(cx - rx) - 1, Math.floor(cz - rz) - 1, Math.ceil(rx * 2) + 3, Math.ceil(rz * 2) + 3);
     },
-    // winding path through points [[x,z],...]
+    // winding path through points [[x,z],...]; random filler stays off it (as off roads)
     path(points, width = 2.4, style = 'dirt') {
       world.decor.push({ kind: 'trail', points, width, style });
+      for (const [x, z] of trailCells(points, width, W, H)) reserved[z * W + x] = 1;
     },
     // Dense tree belt around the map edge
     forestBorder(thickness = 4, density = 0.55, fn) {
+      world.border = thickness;
       const place = fn || ((x, z) => ctx.tree(x, z, 0.8 + rng() * 0.6));
       for (let z = 1; z < H - 1; z++) {
         for (let x = 1; x < W - 1; x++) {
           const edge = Math.min(x, z, W - 1 - x, H - 1 - z);
           if (edge > thickness) continue;
           const p = edge <= 1 ? 1 : density;
-          if (rng() < p && ctx.free(x, z)) place(x, z);
+          // the belt's inner rows face the play space: no one-cell gaps there
+          if (rng() < p && ctx.free(x, z) && (edge < thickness - 1 || ctx.roomy(x, z))) place(x, z);
         }
       }
     },

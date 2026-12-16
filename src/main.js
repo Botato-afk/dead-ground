@@ -99,7 +99,7 @@ class App {
     this.bindSettings();
     this.bindBugs();
     this.show('main');
-    const args = window.native ? await window.native.args() : {};
+    const args = (this.args = window.native ? await window.native.args() : {});
     // false in release builds (build.js --release): esbuild drops this and the harness modules
     if (__HARNESS__) {
       if (args.smoke) runSmoke(this);

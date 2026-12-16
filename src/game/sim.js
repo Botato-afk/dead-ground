@@ -32,6 +32,22 @@ const ZOMBIE_SPEED_CAP = BASE_SPEED * 0.9;
 // weapon stats with a player's reserve-ammo bonus: stats object -> (multiplier -> stats)
 const WSTAT_CACHE = new WeakMap();
 const STATE_CODE = { alive: 0, down: 1, dead: 2 };
+// after a hit a player can't be hurt again for this long (and blinks): a few zombies at once wear
+// you down instead of shredding you in a blink
+export const HIT_IFRAMES = 0.5;
+// Field Repairs (Sparks): a shield for you and allies near your turrets
+export const FIELD_REPAIRS = { r: 4, burst: 15, rate: 3, cap: 30 };
+// a finished objective blasts away the zombies within r of the team (bosses and mini-bosses stay),
+// so the vote and the calm after it start quiet. No points, XP or Salvage for them.
+export const KABOOM = { r: 30 };
+// Drone Mode: a drone holds still while its owner stays within leash, and trails after them once
+// they go further, settling back at settle. Drones keep gap apart (and owner from you), pushed apart
+// softly rather than snapped. speed is its top speed as a multiple of its owner's.
+export const DRONE = { leash: 5, settle: 3.5, gap: 4, owner: 2, speed: 1.35, accel: 6 };
+// a kill can drop a magazine: min chance with the killer's gun full, rising to max as it runs dry
+// (magazine plus reserve, of their most). It refills the magazine of whoever picks it up and adds
+// one to their reserve, and lies there for life seconds.
+export const AMMO_DROP = { min: 0.02, max: 0.15, life: 20 };
 // co-op XP for a teammate's kill: the base share far away, all of it within full metres. A kill's
 // XP is first divided by 1 + split per player past the first: a team kills more (objectives ask
 // for more kills, more zombies come), and a run should level about as fast solo as in co-op.
@@ -100,6 +116,8 @@ function tickEffects(fx, dt, combine) {
 }
 // distance from (x,z) to the nearest cell of structure s (0 when inside it)
 function cellDist(s, x, z) {
+  // a drone has no cell: it counts as one cell's worth of space around where it hovers
+  if (!s.cells.length) return Math.max(0, Math.hypot(s.x - x, s.z - z) - 0.5);
   let best = Infinity;
   for (const [cx, cz] of s.cells) {
     const dx = Math.max(cx - x, 0, x - cx - 1), dz = Math.max(cz - z, 0, z - cz - 1);
@@ -140,6 +158,8 @@ const LEVEL_HP = 5; // max health gained per level up
 const TELEPORT_MIN = 5.5; // closest a teleporting zombie or boss lands to its target
 const dist2 = (ax, az, bx, bz) => (ax - bx) * (ax - bx) + (az - bz) * (az - bz);
 const r2 = (v) => Math.round(v * 100) / 100; // snapshot rounding
+// what hurt a player, for telemetry: a zombie's type (a boss by name), or a label
+const srcName = (s) => (!s ? '' : typeof s === 'string' ? s : s.def ? (s.boss || s.mini ? s.def.name : s.type) : 'other');
 // a rising zombie can't be hit until it is mostly out of the ground (rise time left <= 0.8 s)
 const canHit = (z) => !(z.state === 'rise' && z.t > 0.8);
 const angDiff = (a, b) => {
@@ -200,6 +220,7 @@ export class Game {
   constructor({ mapId = 1, map, mode = 'run', seed = 1, players }) {
     if (mode !== 'run' && mode !== 'sandbox') throw new Error(`unknown mode '${mode}'`);
     this.map = map || getMap(mapId);
+    this.tele = null; // telemetry callback (type, data), see tlog
     this.mode = mode;
     this.seed = seed;
     this.rng = mulberry32(seed);
@@ -305,6 +326,7 @@ export class Game {
       moving: false,
       lastHurt: -10,
       invuln: 0,
+      iframe: 0, // hit I-frames (HIT_IFRAMES), apart from invuln so steady drains and burns go on
       tp: 1,
       burnT: 0,
       burnDps: 0,
@@ -463,6 +485,7 @@ export class Game {
       p.charges = Math.min(p.maxCharges, p.charges + extra);
     }
     this.emit({ k: 'node', p: p.id, id, x: p.x, z: p.z });
+    if (this.tele) this.tlog('pick', { p: p.id, id, name: node.name, left: p.webPts });
     return true;
   }
 
@@ -770,6 +793,7 @@ export class Game {
     p.meleeCd -= dt;
     p.emptyT -= dt;
     if (p.invuln > 0) p.invuln -= dt;
+    if (p.iframe > 0) p.iframe -= dt;
     this.updateAbilityCooldown(p, dt);
     if (p.loan && this.time >= p.loan.until) this.endLoan(p); // Armory's launcher goes back
     if (p.fx.size) this.updateMotion(p, dt);
@@ -1127,7 +1151,7 @@ export class Game {
       for (const p of this.players) {
         if (p.state !== 'alive') continue;
         const d = Math.hypot(p.x - x, p.z - z);
-        if (d < radius + p.r) this.hurtPlayer(p, dmg * (1 - (0.5 * d) / (radius + p.r)));
+        if (d < radius + p.r) this.hurtPlayer(p, dmg * (1 - (0.5 * d) / (radius + p.r)), src.by || 'explosion');
       }
       for (const s of [...this.structs]) {
         if (Math.hypot(s.x - x, s.z - z) < radius + 1) this.damageStruct(s, dmg * 2);
@@ -1282,6 +1306,10 @@ export class Game {
       if (p.mods.killHeal && p.state === 'alive') p.hp = Math.min(p.maxHp, p.hp + p.mods.killHeal);
     }
     this.emit({ k: 'die', id: z.id, x: z.x, z: z.z, ty: ZTYPES.indexOf(z.type), a: z.ang });
+    if (p && this.rng() < this.magChance(p)) {
+      this.pickups.push({ id: this.nextId++, kind: 'mag', x: z.x, z: z.z, t: AMMO_DROP.life });
+      if (this.tele) this.tlog('magDrop', { p: p.id });
+    }
     // Short Circuit: killed by your lightning, it bursts (the burst isn't lightning, so no chain reaction)
     if (p && LIGHTNING.has(kind) && p.fx.has('shortCircuit')) {
       this.emit({ k: 'boom', x: z.x, z: z.z, r: 2, s: 1 });
@@ -1311,7 +1339,7 @@ export class Game {
       if (q === p || z.boss || z.mini) this.gainXp(q, xp);
       else this.gainXp(q, this.teamXp(xp, q, z));
     }
-    if (z.def.explode) this.explode(z.x, z.z, z.def.explode.radius, z.def.explode.damage * z.dm, { enemy: true });
+    if (z.def.explode) this.explode(z.x, z.z, z.def.explode.radius, z.def.explode.damage * z.dm, { enemy: true, by: srcName(z) });
     if (z.boss || z.mini) {
       this.lastBossPos = { x: z.x, z: z.z };
       for (const q of this.players) if (q !== p) this.givePoints(q, z.boss ? 1000 : 400);
@@ -1589,8 +1617,8 @@ export class Game {
   placeTurret(p, st, scale) {
     const ca = Math.cos(p.ang), sa = Math.sin(p.ang);
     let cell = null;
-    // Drone Mode: no cell, it hovers at your shoulder
-    if (st.drone) cell = [Math.floor(p.x), Math.floor(p.z)];
+    // Drone Mode: no cell, it takes off from just in front of you
+    if (st.drone) cell = [Math.floor(p.x + ca * 2), Math.floor(p.z + sa * 2)];
     else for (const d of [1.4, 1.0, 2.0, 0.6]) {
       const cx = Math.floor(p.x + ca * d), cz = Math.floor(p.z + sa * d);
       if (this.cellFreeForStruct(cx, cz)) {
@@ -1606,7 +1634,7 @@ export class Game {
     // over the limit: the oldest goes, and counts as expired
     for (let i = 0; i <= mine.length - st.maxTurrets; i++) this.turretExpired(mine[i]);
     const s = {
-      id: this.nextId++, kind: 'turret', owner: p.id, cells: st.drone ? [] : [cell], x: st.drone ? p.x : cell[0] + 0.5, z: st.drone ? p.z : cell[1] + 0.5,
+      id: this.nextId++, kind: 'turret', owner: p.id, cells: st.drone ? [] : [cell], x: st.drone ? p.x + ca * 2 : cell[0] + 0.5, z: st.drone ? p.z + sa * 2 : cell[1] + 0.5,
       hp: st.hp * scale, maxHp: st.hp * scale, life: st.duration, maxLife: st.duration, cd: 0.5, ang: p.ang,
       dmg: st.damage * scale, rate: st.rate, range: st.range, explosive: st.explosive, heavy: !!st.explosive,
       flame: !!st.flame, rail: !!st.rail, drone: !!st.drone, born: this.time, lastHit: this.time,
@@ -1614,6 +1642,10 @@ export class Game {
     this.addStruct(s);
     this.emit({ k: 'sfx', s: 'build', x: s.x, z: s.z });
     const b = p.buffs || (p.buffs = {});
+    if (p.fx.has('fieldRepairs')) {
+      const { r, burst, cap } = FIELD_REPAIRS;
+      for (const q of this.players) if (q.state === 'alive' && dist2(q.x, q.z, s.x, s.z) <= r * r) q.shield = Math.max(q.shield, Math.min(cap, q.shield + burst));
+    }
     if (p.fx.has('spinUp')) b.spinUp = this.time + 6;
     if (p.fx.has('hotSwap')) b.hotSwap = this.time + 6;
     // Ammo Feed: top up the magazine from reserve
@@ -1671,7 +1703,11 @@ export class Game {
   turretTarget(s, skip) {
     const o = this.playerById(s.owner);
     const fx = o ? o.fx : NO_FX, r2 = s.range * s.range;
-    const ok = (z) => z !== skip && canHit(z) && dist2(z.x, z.z, s.x, s.z) < r2 && hasLOS(this.world, s.x, s.z, z.x, z.z);
+    // while a soul collector wants kills, turrets only aim at zombies inside its circle (the kills
+    // that count), so they don't thin the crowd before it gets there
+    const sz = this.soulZone();
+    const inZone = (z) => !sz || dist2(z.x, z.z, sz.x, sz.z) < sz.r * sz.r;
+    const ok = (z) => z !== skip && canHit(z) && inZone(z) && dist2(z.x, z.z, s.x, s.z) < r2 && hasLOS(this.world, s.x, s.z, z.x, z.z);
     if (o && fx.has('sharedTargeting') && !skip) {
       let best = null, bd = 1.5 * 1.5;
       for (const z of this.zombies) {
@@ -1682,15 +1718,21 @@ export class Game {
     }
     let best = null, bp = -1, bd = Infinity;
     for (const z of this.zombies) {
-      if (z === skip || !canHit(z)) continue;
+      if (z === skip || !canHit(z) || !inZone(z)) continue;
       const d = dist2(z.x, z.z, s.x, s.z);
       if (d >= r2) continue;
-      const pri = fx.has('overwatch') && this.attackingPlayer(z) ? 2 : fx.has('paintMarker') && z.shotBy && z.shotBy[s.owner] > this.time ? 1 : 0;
+      const pri = fx.has('overwatch') && this.attackingPlayer(z) ? 2 : 0;
       if (pri < bp || (pri === bp && d >= bd)) continue;
       if (!hasLOS(this.world, s.x, s.z, z.x, z.z)) continue;
       [best, bp, bd] = [z, pri, d];
     }
     return best;
+  }
+
+  // the soul collector's circle while it still wants kills, else null
+  soulZone() {
+    const ss = this.ss;
+    return this.step && this.step.type === 'souls' && ss && ss.zone && !ss.waiting && ss.got < ss.need ? ss.zone : null;
   }
 
   // Flame Sentry: a burst at every zombie in the cone, setting them alight; burning ground once a second
@@ -1847,7 +1889,7 @@ export class Game {
     // Feed the Guns: Deployables near the drop get topped up
     if (fx.has('feedTheGuns')) {
       for (const t of this.structs) {
-        if (t.drone || cellDist(t, cx, cz) > 5) continue;
+        if (cellDist(t, cx, cz) > 5) continue;
         if (t.kind === 'turret') {
           t.life += 10;
           t.maxLife = Math.max(t.maxLife, t.life);
@@ -2129,9 +2171,46 @@ export class Game {
     this.fieldT = 0;
   }
 
+  // Drone Mode: a drone stays put like a turret while you're within DRONE.leash, and once you go
+  // further it trails after you until it's DRONE.settle away. Drones push each other apart within
+  // DRONE.gap (so Sentry Network's arcs have length) and keep DRONE.owner off you. It steers its
+  // velocity toward what it wants instead of jumping there, so it eases in and out of moves.
+  moveDrone(s, o, dt) {
+    let wx = 0, wz = 0;
+    const dx = o.x - s.x, dz = o.z - s.z, d = Math.hypot(dx, dz) || 1;
+    if (d > DRONE.leash) s.trail = true;
+    else if (d < DRONE.settle) s.trail = false;
+    const top = playerSpeed(o, this.curWeapon(o)?.id) * DRONE.speed;
+    if (s.trail) {
+      // faster the further behind it is, so it catches up without overshooting
+      const v = Math.min(top, (d - DRONE.settle + 0.5) * 2);
+      wx += (dx / d) * v;
+      wz += (dz / d) * v;
+    } else if (d < DRONE.owner) {
+      const v = (1 - d / DRONE.owner) * 3;
+      wx -= (dx / d) * v;
+      wz -= (dz / d) * v;
+    }
+    for (const t of this.structs) {
+      if (t === s || !t.drone) continue;
+      const ex = s.x - t.x, ez = s.z - t.z, e = Math.hypot(ex, ez);
+      if (e >= DRONE.gap) continue;
+      // two in the same spot: split them by id so they don't stay stacked
+      const [ux, uz] = e > 1e-3 ? [ex / e, ez / e] : [Math.cos(s.id), Math.sin(s.id)];
+      const v = (1 - e / DRONE.gap) * 4;
+      wx += ux * v;
+      wz += uz * v;
+    }
+    const k = Math.min(1, DRONE.accel * dt);
+    s.vx = (s.vx || 0) + (wx - (s.vx || 0)) * k;
+    s.vz = (s.vz || 0) + (wz - (s.vz || 0)) * k;
+    s.x += s.vx * dt;
+    s.z += s.vz * dt;
+  }
+
   damageStruct(s, dmg) {
-    // drones can't be hit; an overloading turret (Death Rattle) can't be hurt any more
-    if (s.drone || s.overload || !this.structs.includes(s)) return;
+    // an overloading turret (Death Rattle) can't be hurt any more
+    if (s.overload || !this.structs.includes(s)) return;
     dmg *= 1 - this.structDR(s);
     s.hp -= dmg;
     s.lastHit = this.time;
@@ -2170,12 +2249,7 @@ export class Game {
       if (s.kind !== 'turret') continue;
       const o = this.playerById(s.owner);
       const fx = o ? o.fx : NO_FX;
-      if (s.drone && o) {
-        // hovers just behind your shoulder
-        const a = o.ang + 2.4;
-        s.x = o.x + Math.cos(a) * 1.1;
-        s.z = o.z + Math.sin(a) * 1.1;
-      }
+      if (s.drone && o) this.moveDrone(s, o, dt);
       s.life -= dt;
       if (s.life <= 0) {
         if (s.overload) {
@@ -2185,8 +2259,16 @@ export class Game {
         } else this.turretExpired(s);
         continue;
       }
-      // Field Repairs: the owner standing close; Shared Frame: this turret mends Deployables nearby
-      if (fx.has('fieldRepairs') && !s.overload && o.state === 'alive' && dist2(o.x, o.z, s.x, s.z) <= 9 && s.hp < s.maxHp) s.hp = Math.min(s.maxHp, s.hp + s.maxHp * 0.025 * dt);
+      // Field Repairs: shield for anyone close (once a tick however many turrets are near);
+      // Shared Frame: this turret mends Deployables nearby
+      if (fx.has('fieldRepairs')) {
+        const { r, rate, cap } = FIELD_REPAIRS;
+        for (const q of this.players) {
+          if (q.state !== 'alive' || q.fieldAt === this.time || q.shield >= cap || dist2(q.x, q.z, s.x, s.z) > r * r) continue;
+          q.fieldAt = this.time;
+          q.shield = Math.min(cap, q.shield + rate * dt);
+        }
+      }
       if (fx.has('sharedFrame')) {
         for (const t of this.structs) if (t !== s && !t.overload && t.hp < t.maxHp && cellDist(t, s.x, s.z) <= 4) t.hp = Math.min(t.maxHp, t.hp + t.maxHp * 0.04 * dt);
       }
@@ -2199,6 +2281,8 @@ export class Game {
       }
       let rate = s.rate * (s.overload ? 2 : 1) * (s.hasteUntil > this.time ? 1.5 : 1);
       if (fx.has('twinFeed') && this.structs.filter((t) => t.kind === 'turret' && t.owner === s.owner).length >= 2) rate *= 1.1;
+      // Paint Marker: faster at a zombie its owner shot in the last 3s
+      if (fx.has('paintMarker') && best.shotBy && best.shotBy[s.owner] > this.time) rate *= 1.15;
       s.cd = 1 / rate;
       s.ang = Math.atan2(best.z - s.z, best.x - s.x);
       this.firing = s;
@@ -2257,6 +2341,7 @@ export class Game {
         p.points -= target.cost;
         this.emit({ k: 'sfx', s: 'buy', x: p.x, z: p.z });
       }
+      if (this.tele) this.tlog('use', { p: p.id, what: String(target.text || '').replace(/^\[E\] /, '').replace(/ — \d+$/, ''), cost: target.cost || 0 });
       target.act();
     }
   }
@@ -2475,6 +2560,7 @@ export class Game {
   }
 
   giveWeapon(p, wid, rarity = 0) {
+    if (this.tele) this.tlog('gun', { p: p.id, wid, rarity });
     const slot = p.weapons.findIndex((w) => w && w.id === wid);
     if (slot >= 0) {
       const w = p.weapons[slot];
@@ -2526,23 +2612,33 @@ export class Game {
     if (p.invuln <= 0) {
       p.hp -= dmg;
       p.lastHurt = this.time;
-      if (p.hp <= 0) this.hurtPlayer(p, 1);
+      if (p.hp <= 0) this.hurtPlayer(p, 1, 'burn', true);
     }
   }
 
-  hurtPlayer(p, dmg) {
+  // src: the zombie (or a label) that did it, for telemetry. steady: a drain's tick, which neither
+  // waits for nor gives hit I-frames
+  hurtPlayer(p, dmg, src = null, steady = false) {
     if (p.state !== 'alive' || p.invuln > 0) return;
+    if (p.iframe > 0 && !steady) {
+      if (this.tele) this.tlog('blocked', { p: p.id, src: srcName(src), dmg: r2(dmg) });
+      return;
+    }
+    const raw = dmg;
     // every damage-taken bonus adds together (web stats and where you stand), never below half
     const dr = (p.mods.dmgTaken || 0) + p.aura.dmgTaken;
     if (dr) dmg *= Math.max(0.5, 1 - dr);
+    let absorbed = 0;
     if (p.shield > 0) {
-      const absorbed = Math.min(p.shield, dmg);
+      absorbed = Math.min(p.shield, dmg);
       p.shield -= absorbed;
       dmg -= absorbed;
     }
     p.hp -= dmg;
     p.lastHurt = this.time;
     this.emit({ k: 'hurt', p: p.id, x: p.x, z: p.z });
+    if (this.tele) this.tlog('hit', { p: p.id, src: srcName(src), raw: r2(raw), dmg: r2(dmg), sh: r2(absorbed), hp: r2(Math.max(0, p.hp)), ...(steady ? { steady: 1 } : {}) });
+    if (p.hp > 0 && !steady) p.iframe = HIT_IFRAMES;
     if (p.hp <= 0 && this.lastLine(p)) return;
     if (p.hp <= 0 && this.miracle(p)) return;
     if (p.hp <= 0) {
@@ -2579,7 +2675,13 @@ export class Game {
         p.deadAt = this.time;
       }
       this.emit({ k: 'sfx', s: 'down', x: p.x, z: p.z });
+      if (this.tele) this.tlog('down', { p: p.id, src: srcName(src), state: p.state, self: p.selfRevive ? 1 : 0, downs: p.downs });
     }
+  }
+
+  // telemetry (dev playtests, src/telemetry.js): a callback set from outside, null otherwise
+  tlog(type, data) {
+    if (this.tele) this.tele(type, data);
   }
 
   // what "once per objective" counts: objectives done (endless, with none, counts threat levels)
@@ -2713,6 +2815,7 @@ export class Game {
       this.pickups.push({ ...base, kind: roll, t: 60 });
     }
     this.emit({ k: 'loot', x: c.x, z: c.z, r: rarity, c: c.id });
+    if (this.tele) this.tlog('loot', { p: p.id, box: c.kind, got: roll, ...(roll === 'weapon' ? { gun: this.pickups[this.pickups.length - 1].wid, rarity } : {}) });
   }
 
   spawnPowerup(x, z, pw) {
@@ -2755,7 +2858,8 @@ export class Game {
         this.emit({ k: 'float', x: k.x, z: k.z, s: '+Scrap', p: o.id });
         continue;
       }
-      const p = this.players.find((q) => q.state === 'alive' && dist2(q.x, q.z, k.x, k.z) < 1.3 * 1.3);
+      // a dropped magazine waits for someone it would help
+      const p = this.players.find((q) => q.state === 'alive' && dist2(q.x, q.z, k.x, k.z) < 1.3 * 1.3 && (k.kind !== 'mag' || this.magUseful(q)));
       if (!p) continue;
       this.pickups.splice(this.pickups.indexOf(k), 1);
       if (k.kind === 'power') this.applyPowerup(k.pw, p);
@@ -2764,9 +2868,28 @@ export class Game {
     }
   }
 
+  // how likely p's kill is to drop a magazine (AMMO_DROP): more the emptier their gun
+  magChance(p) {
+    const w = this.curWeapon(p), ws = w && this.wstat(p, w);
+    if (!ws) return 0;
+    const fill = Math.min(1, (w.mag + w.reserve) / (ws.mag + ws.reserve));
+    return AMMO_DROP.min + (AMMO_DROP.max - AMMO_DROP.min) * (1 - fill);
+  }
+
+  // would a dropped magazine give p anything (their current gun short of full)?
+  magUseful(p) {
+    const w = this.curWeapon(p), ws = w && this.wstat(p, w);
+    return !!ws && (w.mag < ws.mag || w.reserve < ws.reserve);
+  }
+
   collectSupply(k, p) {
     let text = '';
-    if (k.kind === 'ammo') {
+    if (k.kind === 'mag') {
+      const w = this.curWeapon(p), ws = this.wstat(p, w);
+      w.mag = ws.mag;
+      w.reserve = Math.min(ws.reserve, w.reserve + ws.mag);
+      text = '+Magazine';
+    } else if (k.kind === 'ammo') {
       this.pickupAmmo(p, 0.5);
       text = '+Ammo';
     } else if (k.kind === 'cash') {
@@ -2781,6 +2904,7 @@ export class Game {
     }
     this.emit({ k: 'sfx', s: 'pickup', x: k.x, z: k.z });
     this.emit({ k: 'float', x: k.x, z: k.z, s: text, p: p.id });
+    if (this.tele) this.tlog('supply', { p: p.id, kind: k.kind });
   }
 
   applyPowerup(pw, p) {
@@ -2831,6 +2955,7 @@ export class Game {
     this.objN++;
     this.threat += THREAT.step;
     this.calmT = THREAT.calm;
+    this.kaboom();
     for (const p of this.players) if (p.state === 'dead') this.respawnPlayer(p);
   }
 
@@ -3013,7 +3138,8 @@ export class Game {
   updateZombies(dt) {
     const zs = this.zombies;
     const baits = this.pickups.filter((k) => k.kind === 'supply' && k.bait);
-    const bulwarks = this.structs.filter((s) => s.kind === 'turret' && !s.drone && !s.overload && this.playerById(s.owner)?.fx.has('bulwarkMode'));
+    const bulwarks = this.structs.filter((s) => s.kind === 'turret' && !s.overload && this.playerById(s.owner)?.fx.has('bulwarkMode'));
+    const drones = this.structs.filter((s) => s.drone && !s.overload);
     const alive = this.players.filter((p) => p.state === 'alive');
     // screamer buffs
     for (const z of zs) {
@@ -3124,7 +3250,7 @@ export class Game {
               tgt.burnT = z.def.ignite.time;
               tgt.burnDps = z.def.ignite.dps * z.dm;
             }
-            this.hurtPlayer(tgt, this.zdmg(z));
+            this.hurtPlayer(tgt, this.zdmg(z), z);
             if (tgt.mods.thorns) this.damageZombie(z, tgt.mods.thorns * threatScale(this.threat), tgt.id, 'spikes');
           }
           z.atkCd = z.def.attackRate;
@@ -3135,6 +3261,16 @@ export class Game {
         z.ang = Math.atan2(dz, dx);
         this.hitStruct(z, wall, dx / dist, dz / dist);
         continue;
+      }
+      // a drone has no cell to bump into: one in reach, nearer than the target, takes the swing
+      if (!big && drones.length && z.atkCd <= 0) {
+        const dr = drones.find((s) => dist2(s.x, s.z, z.x, z.z) < (z.r + 0.8) * (z.r + 0.8) && dist2(s.x, s.z, z.x, z.z) < dist * dist);
+        if (dr) {
+          const ex = dr.x - z.x, ez = dr.z - z.z, ed = Math.hypot(ex, ez) || 1;
+          z.ang = Math.atan2(ez, ex);
+          this.hitStruct(z, dr, ex / ed, ez / ed);
+          continue;
+        }
       }
       if (dist < reach + (big ? 0 : 0.4) && z.atkCd <= 0) {
         z.state = 'attack';
@@ -3296,7 +3432,7 @@ export class Game {
       moveCircle(this.world, this.sgrid, z, z.lvx * dt, z.lvz * dt, z.cr);
       if (dist < z.r + tgt.r + 0.5 && !z.leapHit && !this.structBetween(z.x, z.z, tgt.x, tgt.z)) {
         z.leapHit = true;
-        this.hurtPlayer(tgt, this.zdmg(z));
+        this.hurtPlayer(tgt, this.zdmg(z), z);
       }
       if (z.t <= 0) z.state = 'move';
       return true;
@@ -3372,7 +3508,7 @@ export class Game {
       for (const p of this.players) {
         if (p.state === 'alive' && !z.hitSet.has(p.id) && Math.hypot(p.x - z.x, p.z - z.z) < z.r + p.r + 0.4) {
           z.hitSet.add(p.id);
-          this.hurtPlayer(p, this.zdmg(z) * 1.1);
+          this.hurtPlayer(p, this.zdmg(z) * 1.1, z);
         }
       }
       if (frac < 0.3) {
@@ -3396,7 +3532,7 @@ export class Game {
       z.ang = Math.atan2(v.z - z.z, v.x - z.x);
       if (z.tickT <= 0) {
         z.tickT = 0.25;
-        this.hurtPlayer(v, 7);
+        this.hurtPlayer(v, 7, z, true);
         z.hp = Math.min(z.maxHp, z.hp + z.maxHp * 0.004);
         this.emit({ k: 'beam', x: z.x, z: z.z, x2: v.x, z2: v.z });
       }
@@ -3419,7 +3555,7 @@ export class Game {
       } else if (ab === 'slam') {
         const r = 2 + z.def.scale * 1.0;
         this.emit({ k: 'slam', x: z.x, z: z.z, r });
-        for (const p of this.players) if (p.state === 'alive' && Math.hypot(p.x - z.x, p.z - z.z) < r + p.r) this.hurtPlayer(p, this.zdmg(z));
+        for (const p of this.players) if (p.state === 'alive' && Math.hypot(p.x - z.x, p.z - z.z) < r + p.r) this.hurtPlayer(p, this.zdmg(z), z);
         for (const s of [...this.structs]) if (Math.hypot(s.x - z.x, s.z - z.z) < r + 1) this.damageStruct(s, 300);
       } else if (ab === 'throw') {
         const T = 1.1, g = 20;
@@ -3442,7 +3578,7 @@ export class Game {
         const r = 5.2, half = 1.15;
         const inArc = (x, zz, rr) => Math.hypot(x - z.x, zz - z.z) < r + rr && Math.abs(angDiff(Math.atan2(zz - z.z, x - z.x), z.ang)) < half;
         this.emit({ k: 'sweep', x: z.x, z: z.z, a: z.ang, r, h: half });
-        for (const p of this.players) if (p.state === 'alive' && inArc(p.x, p.z, p.r)) this.hurtPlayer(p, this.zdmg(z) * 1.2);
+        for (const p of this.players) if (p.state === 'alive' && inArc(p.x, p.z, p.r)) this.hurtPlayer(p, this.zdmg(z) * 1.2, z);
         for (const s of [...this.structs]) if (inArc(s.x, s.z, 0.5)) this.damageStruct(s, 250);
       } else if (ab === 'hook') {
         const a = Math.atan2(tgt.z - z.z, tgt.x - z.x);
@@ -3542,7 +3678,7 @@ export class Game {
       if (z.t <= 0) {
         z.state = 'move';
         this.emit({ k: 'slam', x: z.x, z: z.z, r: 3.5 });
-        for (const p of this.players) if (p.state === 'alive' && Math.hypot(p.x - z.x, p.z - z.z) < 3.5 + p.r) this.hurtPlayer(p, this.zdmg(z) * 0.8);
+        for (const p of this.players) if (p.state === 'alive' && Math.hypot(p.x - z.x, p.z - z.z) < 3.5 + p.r) this.hurtPlayer(p, this.zdmg(z) * 0.8, z);
       }
       return true;
     }
@@ -3607,6 +3743,22 @@ export class Game {
       if (dist2(o.x, o.z, z.x, z.z) < r * r) out.push(o);
     }
     return out;
+  }
+
+  // KABOOM: every regular zombie near someone still in the game dies, without rewards
+  kaboom() {
+    const team = this.players.filter((p) => p.state !== 'dead'), r2k = KABOOM.r * KABOOM.r;
+    let n = 0;
+    for (const z of [...this.zombies]) {
+      if (z.boss || z.mini || !team.some((p) => dist2(p.x, p.z, z.x, z.z) < r2k)) continue;
+      this.removeZombie(z);
+      this.emit({ k: 'die', id: z.id, x: z.x, z: z.z, ty: ZTYPES.indexOf(z.type), a: z.ang });
+      n++;
+    }
+    // a shockwave from each player; the first also carries the sound and the flash (f)
+    team.forEach((p, i) => this.emit({ k: 'kaboom', x: p.x, z: p.z, r: KABOOM.r, ...(i ? {} : { f: 1 }) }));
+    if (this.tele) this.tlog('kaboom', { n });
+    return n;
   }
 
   // removes a zombie without a kill (no points, XP or drops)
@@ -3725,7 +3877,7 @@ export class Game {
               if (dist2(p.x, p.z, pr.x, pr.z) < (p.r + pr.r) * (p.r + pr.r)) {
                 if (pr.splash) this.explode(pr.x, pr.z, pr.splash, pr.dmg, { enemy: true });
                 else {
-                  this.hurtPlayer(p, pr.dmg);
+                  this.hurtPlayer(p, pr.dmg, pr.src || pr.kind || 'projectile');
                   if (pr.kind === 'spit') this.acidPuddle(pr.x, pr.z);
                   if (pr.kind === 'hook') this.hookPull(pr, p);
                 }
@@ -3827,7 +3979,7 @@ export class Game {
           const d = Math.hypot(p.x - h.x, p.z - h.z);
           if (Math.abs(d - h.r) < 0.6) {
             h.hit.add(p.id);
-            this.hurtPlayer(p, h.dmg);
+            this.hurtPlayer(p, h.dmg, h.src || 'shockwave');
           }
         }
       }
@@ -3965,7 +4117,8 @@ export class Game {
     } else if (step.type === 'escort') {
       const a = at(step.from);
       ss.pos = { x: a.x, z: a.z };
-      ss.path = this.gridPath(a, at(step.to));
+      // (a run only offers escorts with a walkable route; a scripted one without falls back to a line)
+      ss.path = this.gridPath(a, at(step.to)) || [{ ...at(step.to) }];
       ss.i = 0;
       ss.len = ss.path.reduce((s, q, k) => s + Math.hypot(q.x - (k ? ss.path[k - 1].x : a.x), q.z - (k ? ss.path[k - 1].z : a.z)), 0);
       ss.done = 0;
@@ -3973,7 +4126,9 @@ export class Game {
     this.emit({ k: 'obj', s: step.text, i: this.stepIdx });
   }
 
-  // walkable route between two points (BFS over the grid, then only the corners kept)
+  // walkable route between two points (BFS over the grid, then only the corners kept), or null if
+  // there is none. Corners are cut only where a player could walk the shortcut: a bullet's line of
+  // sight crosses water and fences, which a player (and so an escort drone) can't.
   gridPath(a, b) {
     const { W, H, grid } = this.world;
     const start = Math.floor(a.z) * W + Math.floor(a.x), goal = Math.floor(b.z) * W + Math.floor(b.x);
@@ -3988,14 +4143,14 @@ export class Game {
         q.push(n);
       }
     }
-    if (prev[goal] < 0) return [{ x: b.x, z: b.z }];
+    if (prev[goal] < 0) return null;
     const cells = [];
     for (let i = goal; i !== start; i = prev[i]) cells.push({ x: (i % W) + 0.5, z: ((i / W) | 0) + 0.5 });
     cells.reverse();
     const out = [];
     let from = a;
     for (let k = 0; k < cells.length; k++) {
-      if (k + 1 < cells.length && hasLOS(this.world, from.x, from.z, cells[k + 1].x, cells[k + 1].z)) continue;
+      if (k + 1 < cells.length && clearPath(this.world, null, from.x, from.z, cells[k + 1].x, cells[k + 1].z, PLAYER_R)) continue;
       out.push(cells[k]);
       from = cells[k];
     }
@@ -4238,7 +4393,7 @@ export class Game {
         sk: p.skill, wb: p.webWire || (p.webWire = webWire(p.web)), wp: p.webPts,
         pts: p.points, k: p.kills, cd: r2(p.abilityCd), cdm: p.abilityMax || 1, ch: p.charges, chm: p.maxCharges, g: p.grenades,
         pk: Object.keys(p.perks), rl: p.reloadT > 0 ? r2(1 - p.reloadT / p.reloadMax) : -1, pr: p.prompt, pp: r2(p.promptProg), ps: r2(p.promptRate || 0), rs: p.reloadT > 0 ? r2(1 / p.reloadMax) : 0,
-        bl: r2(p.bleed), rv: r2(p.revive), ...(p.giveUp > 0 ? { gu: r2(p.giveUp / THREAT.giveUp) } : {}), ...(p.selfRevive ? { sr: 1 } : {}), ...(p.state === 'dead' ? { rs: Math.max(0, Math.ceil(p.deadAt + THREAT.respawn - this.time)) } : {}), iv: p.invuln > 0 ? 1 : 0, mv: p.moving ? 1 : 0, ...(p.spdBuff ? { sb: p.spdBuff } : {}), ...(p.gunshipT > 0 ? { gs: r2(p.gunshipA) } : {}), ...(p.chargedShots ? { cs: p.chargedShots } : {}), ...(p.tether >= 0 && p.fx.has('lifeline') ? { lt: p.tether } : {}),
+        bl: r2(p.bleed), rv: r2(p.revive), ...(p.giveUp > 0 ? { gu: r2(p.giveUp / THREAT.giveUp) } : {}), ...(p.selfRevive ? { sr: 1 } : {}), ...(p.state === 'dead' ? { rs: Math.max(0, Math.ceil(p.deadAt + THREAT.respawn - this.time)) } : {}), iv: p.invuln > 0 || p.iframe > 0 ? 1 : 0, mv: p.moving ? 1 : 0, ...(p.spdBuff ? { sb: p.spdBuff } : {}), ...(p.gunshipT > 0 ? { gs: r2(p.gunshipA) } : {}), ...(p.chargedShots ? { cs: p.chargedShots } : {}), ...(p.tether >= 0 && p.fx.has('lifeline') ? { lt: p.tether } : {}),
         tp: p.tp, er: p.earned, dn: p.downs, rvs: p.revives, sh: Math.ceil(p.shield), bn: p.burnT > 0 ? 1 : 0,
       })),
       Z: this.zombies.map((z) => [

@@ -215,7 +215,7 @@ export async function runSmoke(app) {
       Object.assign(p, openIn(g.world, m.key));
       // a run opens with its first vote, and while it's open number keys vote: take the first
       // objective, so the keys below pick skill cards
-      if (g.run && g.run.vote) g.vote(p, 0);
+      if (g.run && g.run.vote) g.vote(p, 0), g.vote(p, 0);
       p.weapons[1] = g.makeWeapon(m.gun, false, m.id - 1);
       p.cur = 1;
       p.points = 20000;
@@ -250,7 +250,12 @@ export async function runSmoke(app) {
         window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape' }));
         await wait(300);
         check('web-esc-closes-first', !s.web.open && s.offer.length === 6 && !s.paused);
+        // one press picks a card out, a second takes it
         const digit = 1 + s.offer.indexOf(WEB.ROOT_ID[chars[0]]);
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit' + digit }));
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Digit' + digit }));
+        await wait(300);
+        check('starting-skill-first-press-arms', !p.skill && s.pickArmed === WEB.ROOT_ID[chars[0]] && !!document.querySelector('#hud .lu-card.armed'));
         window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit' + digit }));
         window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Digit' + digit }));
         await wait(300);
@@ -347,6 +352,11 @@ export async function runSmoke(app) {
         await wait(200);
         check('skill-point-cards', offered.length > 0 && offered.length <= 3);
         check('skill-point-pauses-solo', g.time === tPick);
+        press('keydown', 'Digit1');
+        press('keyup', 'Digit1');
+        await wait(300);
+        check('skill-point-first-press-only-arms', !p.web.has(offered[0]) && p.webPts === 2);
+        await shot('farmstead-skill-point-armed');
         press('keydown', 'Digit1');
         press('keyup', 'Digit1');
         await wait(300);
@@ -480,6 +490,12 @@ export async function runSmoke(app) {
       check('run-vote-panel-shows', !!panel && panel.classList.contains('show') && panel.querySelectorAll('.vote-card').length === 3);
       await shot('run-vote');
       const want = g.run.vote.offers[1];
+      // one press picks, a second confirms
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit2' }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Digit2' }));
+      await wait(300);
+      check('run-vote-first-press-picks', !!g.run.vote && g.run.vote.votes[g.players[0].id] === 1 && !!panel.querySelector('.vote-card.mine'));
+      await shot('run-vote-picked');
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit2' }));
       window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Digit2' }));
       await wait(400);

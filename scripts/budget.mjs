@@ -278,7 +278,7 @@ function play({ name, players, tier, route, seed }) {
     if (game.run.vote) {
       const k = pickOffer(game, route, rng);
       if (game.run.vote.offers[k].rewards.includes('point')) for (const p of game.players) reward[p.id]++;
-      for (const p of game.players) if (game.run.vote) game.vote(p, k);
+      for (const p of game.players) if (game.run.vote) game.vote(p, k), game.vote(p, k);
     }
     for (const p of game.players) game.setInput(p.id, bot(p, prefer[p.id]));
     last = game.step || last;

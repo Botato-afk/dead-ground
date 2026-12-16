@@ -1,16 +1,16 @@
 // Run mode (src/game/run.js): objectives drawn from area templates, the team vote, rewards, the
 // finale, overtime and evac. Most checks play the test farm (Farmstead + Woods & Graveyard); the
 // last ones, the game's nine-area map.
-import { RUN, THREAT, OBJ, AREA_XP, REWARDS, makeObjective, areaAt, cullSnapshot, FARM_ID, SCORE, WEAPONS, LOOT, lootLevel, gunWeight, threatScale } from '../dist/testkit.mjs';
+import { KABOOM, RUN, THREAT, OBJ, AREA_XP, REWARDS, makeObjective, areaAt, cullSnapshot, FARM_ID, SCORE, WEAPONS, LOOT, lootLevel, gunWeight, threatScale } from '../dist/testkit.mjs';
 import { check, done, makeGame, tick, idle } from './helpers.mjs';
 
 const runGame = (n = 1, seed = 7, mapId = FARM_ID) => makeGame({ mapId, mode: 'run', seed, chars: ['volt', 'doc', 'brick', 'rook'].slice(0, n), names: (i) => 'P' + i });
 const inside = (a, s) => s.x >= a.x0 && s.x < a.x1 && s.z >= a.z0 && s.z < a.z1;
 // every place a step uses
 const placesOf = (st) => [st.spot, st.from, st.to, st.goto, ...(Array.isArray(st.spots) ? st.spots : [])].filter(Boolean);
-// vote for offer i as every player, then let the vote resolve
+// vote for offer i as every player and confirm it, then let the vote resolve
 const voteAll = (g, i) => {
-  for (const p of g.players) g.vote(p, i);
+  for (const p of g.players) g.vote(p, i), g.vote(p, i);
   tick(g, { ticks: 1 });
 };
 const offerSlots = (g) => g.run.vote.offers.map((o) => o.slot).join(',');
@@ -78,12 +78,19 @@ const finish = (g) => {
   const middle = g.run.vote.offers[1];
   g.vote(p, 1);
   tick(g, { ticks: 1 });
-  check('solo: your vote is the pick, at once', !g.run.vote && g.step && g.step.area === middle.area && g.run.area === middle.area, g.step && g.step.card);
+  check('solo: the first press only picks', !!g.run.vote && g.run.vote.votes[p.id] === 1 && !g.run.vote.sure[p.id]);
+  check('...and the snapshot shows it unconfirmed', JSON.stringify(g.snapshot().V.v) === JSON.stringify([[p.id, 1, 0]]));
+  const t = g.run.vote.t;
+  tick(g, { seconds: 1 });
+  check('...while the timer runs down', Math.abs(g.run.vote.t - (t - 1)) < 0.05);
+  g.vote(p, 1);
+  tick(g, { ticks: 1 });
+  check('solo: pressing it again confirms, at once', !g.run.vote && g.step && g.step.area === middle.area && g.run.area === middle.area, g.step && g.step.card);
 }
 {
   const g = runGame(4);
   const P = g.players;
-  [0, 1, 1, 2].forEach((i, k) => g.vote(P[k], i));
+  [0, 1, 1, 2].forEach((i, k) => (g.vote(P[k], i), g.vote(P[k], i)));
   const pickArea = g.run.vote.offers[1].area;
   tick(g, { ticks: 1 });
   check('co-op: the most votes wins', !g.run.vote && g.run.offer.slot === 'middle' && g.step.area === pickArea);
@@ -92,12 +99,14 @@ const finish = (g) => {
   const g = runGame(4);
   const P = g.players;
   g.vote(P[0], 2);
-  g.vote(P[0], 0); // changed their mind
+  g.vote(P[0], 2); // confirmed...
+  g.vote(P[0], 0); // ...then changed their mind
+  for (const q of P.slice(1)) g.vote(q, 1); // picked, never confirmed
   tick(g, { seconds: 3 });
-  check('the vote waits for everyone, and a later vote replaces an earlier one', !!g.run.vote && g.run.vote.votes[P[0].id] === 0);
-  check('...an offer that doesn\'t exist is ignored', !g.vote(P[1], 7) && !(P[1].id in g.run.vote.votes));
+  check('the vote waits for everyone to confirm, and a later vote replaces an earlier one', !!g.run.vote && g.run.vote.votes[P[0].id] === 0 && !g.run.vote.sure[P[0].id]);
+  check('...an offer that doesn\'t exist is ignored', !g.vote(P[1], 7) && g.run.vote.votes[P[1].id] === 1);
   tick(g, { seconds: RUN.vote });
-  check('time runs out: the votes cast so far decide', !g.run.vote && g.run.offer.slot === 'left');
+  check('time runs out: the picks so far decide, confirmed or not', !g.run.vote && g.run.offer.slot === 'middle');
 }
 {
   const g = runGame(2);
@@ -108,8 +117,8 @@ const finish = (g) => {
   const picks = new Set();
   for (let seed = 1; seed <= 12; seed++) {
     const g = runGame(2, seed);
-    g.vote(g.players[0], 0);
-    g.vote(g.players[1], 2);
+    g.vote(g.players[0], 0), g.vote(g.players[0], 0);
+    g.vote(g.players[1], 2), g.vote(g.players[1], 2);
     tick(g, { ticks: 1 });
     picks.add(g.run.offer.slot);
   }
@@ -119,7 +128,7 @@ const finish = (g) => {
   // a vote sent through the input, as a guest's is (1-based: acts drop falsy values)
   const g = runGame(1);
   const [p] = g.players;
-  tick(g, { ticks: 1, input: (q) => idle(q, { acts: { vote: 1 } }) });
+  tick(g, { ticks: 2, input: (q) => idle(q, { acts: { vote: 1 } }) });
   check('a vote arrives through the input', !g.run.vote && g.run.offer.slot === 'left');
 }
 
@@ -130,12 +139,13 @@ const finish = (g) => {
   voteAll(g, 0);
   g.run.offer.rewards = ['point', 'supplies'];
   const tier = g.world.areas.find((a) => a.key === g.step.area).tier;
-  const pts = p.points, xp = p.xp + p.rank * 1e6, wp = q.webPts, t = g.threat;
+  const pts = p.points, xp = p.xp + p.rank * 1e6, wp = q.webPts, rank = q.rank, t = g.threat;
   p.weapons[0].reserve = 0;
   p.hp = 20;
   finish(g);
   check('an objective done gives points and XP', p.points - pts === RUN.points(tier) && p.xp + p.rank * 1e6 > xp, `+${p.points - pts}`);
-  check('...its featured rewards (a skill point each, supplies)', q.webPts === wp + 1 && p.weapons[0].reserve > 0 && p.hp === p.maxHp);
+  // (the objective's XP can level them up too: that point isn't the reward's)
+  check('...its featured rewards (a skill point each, supplies)', q.webPts - (q.rank - rank) === wp + 1 && p.weapons[0].reserve > 0 && p.hp === p.maxHp);
   check('...a threat step and a calm', g.threat - t > THREAT.step - 0.01 && g.calmT > 14);
   check('...and the next vote', !!g.run.vote && g.run.n === 1 && !g.step);
   check('the objective just done isn\'t offered again in the same place', g.run.vote.offers.every((o) => o.area + ':' + o.step.id !== g.run.last));
@@ -250,7 +260,29 @@ const finish = (g) => {
   }
   check('no objective text states a number its length scaling changed', n > 40 && bad.length === 0, bad.slice(0, 3).join('; ') || `${n} objectives`);
   const hold = makeObjective(g, g.world.areas.find((q) => q.key === 'farmstead'), { id: 't', type: 'defend', spot: 'defend', radius: 6, time: 40, text: 'Hold for {time} seconds.' });
-  check('defend timers scale by OBJ.time, to the nearest 5 s', hold.time === Math.round((40 * OBJ.time) / 5) * 5 && hold.text === `Hold for ${hold.time} seconds.`, hold.text);
+  check('defend timers scale by OBJ.defend, to the nearest 5 s', hold.time === Math.round((40 * OBJ.defend) / 5) * 5 && hold.text === `Hold for ${hold.time} seconds.`, hold.text);
+  const longest = Math.max(...g.world.areas.flatMap((a) => a.objectives.filter((t) => t.type === 'defend').map((t) => makeObjective(g, a, t)?.time || 0)));
+  check('the longest defend is 2 minutes', longest === 120, `${longest} s`);
+  // station holds: short alone, longer for a team that splits up across the stations
+  const holdOf = (players) => {
+    const real = g.players.length;
+    g.players.length = players;
+    const st = makeObjective(g, farm0, { id: 't', type: 'activate', spots: ['station', 'station', 'station'], hold: 6, label: 'x', text: 'x' });
+    g.players.length = real;
+    return st.hold;
+  };
+  const farm0 = g.world.areas.find((q) => q.key === 'farmstead');
+  const h1 = holdOf(1), h4 = holdOf(4);
+  check('a station takes about 10s to hold alone, all 3 under 30s', h1 <= 10 && h1 * 3 <= 30, `${h1}s`);
+  check('...and longer per station for a team of 4, about as long overall', h4 > h1 && Math.abs(h4 - h1 * 3) <= 6, `${h4}s vs ${h1 * 3}s solo for all 3`);
+  // overtime: each objective after the finale runs 10% longer than the one before
+  const tpl = { id: 't', type: 'defend', spot: 'defend', radius: 6, time: 60, text: 'Hold for {time} seconds.' };
+  const farm = g.world.areas.find((q) => q.key === 'farmstead');
+  const saved = g.run && { phase: g.run.phase, links: g.run.links };
+  g.run.phase = 'overtime';
+  const ot = [0, 1, 2].map((links) => ((g.run.links = links), makeObjective(g, farm, tpl).time));
+  Object.assign(g.run, saved);
+  check('overtime defends run 10% longer for each overtime objective', ot.join(',') === '130,145,155', ot.join(','));
 }
 
 // ------------------------------------------------------------ XP: the dangerous areas are where you level
@@ -265,6 +297,18 @@ const finish = (g) => {
   p.xp = 0;
   const safe = xpAt(36, 180), gz = xpAt(108, 108);
   check('a kill at Ground Zero gives AREA_XP[4] times a Farmstead kill\'s XP', g.tierAt(108, 108) === 4 && Math.abs(gz / safe - AREA_XP[4]) < 0.15, `${safe} xp vs ${gz} xp`);
+}
+{
+  // the first level (your starting skill) comes in the first fight: about 8 walkers in Farmstead
+  const g = runGame(1, 6, 1);
+  const [p] = g.players;
+  p.xp = 0;
+  let kills = 0;
+  while (p.rank === 1 && kills < 100) {
+    g.damageZombie(g.spawnZombie('walker', 36, 180, false), 1e9, p.id, 'bullet');
+    kills++;
+  }
+  check('the first level takes about 8 walker kills, solo in a tier 1 area', kills >= 7 && kills <= 9, `${kills} kills`);
 }
 
 // ------------------------------------------------------------ loot: anything anywhere, rarer the safer
@@ -310,6 +354,59 @@ const finish = (g) => {
   function area(g, key) {
     return g.world.areas.find((a) => a.key === key);
   }
+}
+
+{
+  // escorts: the drone walks a route a player can walk too, never over water or a fence
+  const g = runGame(1, 3, 1);
+  const { W, grid } = g.world;
+  const walkable = (x, z) => grid[Math.floor(z) * W + Math.floor(x)] === 0 || grid[Math.floor(z) * W + Math.floor(x)] === 2;
+  let n = 0;
+  const bad = [];
+  for (const a of g.world.areas) {
+    for (const t of a.objectives.filter((o) => o.type === 'escort')) {
+      for (let k = 0; k < 6; k++) {
+        const step = makeObjective(g, a, t);
+        if (!step) continue;
+        const path = g.gridPath(step.from, step.to);
+        if (!path) {
+          bad.push(`${a.key}: no route`);
+          continue;
+        }
+        n++;
+        let from = step.from;
+        for (const q of path) {
+          const d = Math.hypot(q.x - from.x, q.z - from.z), steps = Math.ceil(d / 0.2);
+          for (let i = 1; i <= steps; i++) {
+            const x = from.x + ((q.x - from.x) * i) / steps, z = from.z + ((q.z - from.z) * i) / steps;
+            if (!walkable(x, z)) bad.push(`${a.key} ${x.toFixed(1)},${z.toFixed(1)}`);
+          }
+          from = q;
+        }
+      }
+    }
+  }
+  check('escort drones only cross ground a player can walk', n > 0 && !bad.length, `${n} routes; ${bad.slice(0, 3).join('; ')}`);
+}
+
+{
+  // a finished objective blasts the zombies near the team: no rewards, bosses and far ones stay
+  const g = runGame(2);
+  voteAll(g, 0);
+  const [p, q] = g.players;
+  q.x = p.x;
+  q.z = p.z;
+  const near = [5, 15, KABOOM.r - 2].map((d) => g.spawnZombie('walker', p.x + d, p.z, false));
+  const far = g.spawnZombie('walker', p.x + KABOOM.r + 5, p.z, false);
+  const boss = g.spawnZombie('walker', p.x + 4, p.z + 1, false);
+  boss.mini = true;
+  const before = g.zombies.length, pts = p.points, kills = p.kills, xp = p.xp + p.rank * 1e6;
+  g.objectiveDone();
+  const ev = g.drainEvents();
+  check('an objective done blasts zombies near the team (no rewards; mini-bosses and far ones stay)',
+    near.every((z) => z.dead) && !far.dead && !boss.dead && g.zombies.length === before - 3 && p.points === pts && p.kills === kills && p.xp + p.rank * 1e6 === xp
+      && ev.filter((e) => e.k === 'kaboom').length === 2 && ev.filter((e) => e.k === 'kaboom' && e.f).length === 1,
+    `${near.filter((z) => z.dead).length} of 3 near, far ${far.dead}, boss ${boss.dead}`);
 }
 
 done();

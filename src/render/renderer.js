@@ -1710,7 +1710,13 @@ export class Renderer {
     // small supplies
     const y = Y - u * 0.35 + bob - pop;
     S.shadow(c, X, Y, u * 0.3, u * 0.1);
-    if (kind === 'ammo') {
+    if (kind === 'mag') {
+      // a zombie's dropped magazine: one small clip with a round showing
+      S.rr(c, X - u * 0.09, y - u * 0.2, u * 0.18, u * 0.36, u * 0.05);
+      S.fillStroke(c, '#4a4a52', OUT, u * 0.035);
+      c.fillStyle = '#f2d050';
+      c.fillRect(X - u * 0.05, y - u * 0.3, u * 0.1, u * 0.12);
+    } else if (kind === 'ammo') {
       S.rr(c, X - u * 0.28, y - u * 0.18, u * 0.56, u * 0.36, u * 0.08);
       S.fillStroke(c, '#6a8a44', OUT, u * 0.04);
       c.fillStyle = '#f2d050';
@@ -2541,6 +2547,13 @@ export class Renderer {
       }
       case 'nuke':
         this.shake = 1.5;
+        break;
+      case 'kaboom':
+        // an objective's clear-out: a shockwave out to its reach
+        this.rings.push({ x: e.x, z: e.z, r0: 1, r1: e.r, col: '#fff0c0', life: 0.9, max: 0.9, w: 0.35, flat: true });
+        this.rings.push({ x: e.x, z: e.z, r0: 0.5, r1: e.r * 0.6, col: '#ffb050', life: 0.6, max: 0.6, w: 0.2, flat: true });
+        this.flashes.push({ x: e.x, z: e.z, r: 5, col: '#fff0c0', a: 0.8, life: 0.3, max: 0.3 });
+        this.shake = Math.min(1.5, this.shake + 1);
         break;
       case 'shake':
         this.shake = Math.min(1.5, this.shake + e.i);

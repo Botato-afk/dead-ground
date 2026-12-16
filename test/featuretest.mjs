@@ -1,6 +1,6 @@
 // Focused checks for individual mechanics (forge levels, weapons, upgrades, downs).
 import { DT, check, done, makeGame, idle, tick, scripted } from './helpers.mjs';
-import { FARM_ID, findSlots, THREAT, TEAM_XP } from '../dist/testkit.mjs';
+import { FARM_ID, findSlots, THREAT, TEAM_XP, HIT_IFRAMES, AMMO_DROP } from '../dist/testkit.mjs';
 
 // FARM: the test farm (most checks); ZONE: the game's map (its forges, every kind of container)
 const FARM = FARM_ID, ZONE = 1;
@@ -191,15 +191,35 @@ const run = (g, seconds, input) => tick(g, { seconds, input });
   g.hurtPlayer(a, 30);
   check('shield absorbs damage first', a.hp === a.maxHp && a.shield === 20);
   a.shield = 0;
+  a.iframe = 0; // (the hit above gave half a second of I-frames)
   a.mods.dmgTaken = 0.25;
   g.hurtPlayer(a, 40);
   check('damage taken bonuses cut hits', a.maxHp - a.hp === 30, `took ${a.maxHp - a.hp} of 40`);
   a.mods.dmgTaken = 0.9;
   a.hp = a.maxHp;
+  a.iframe = 0;
   g.hurtPlayer(a, 40);
   check('damage taken never drops below half', a.maxHp - a.hp === 20, `took ${a.maxHp - a.hp} of 40`);
   a.mods.dmgTaken = 0;
   a.hp = a.maxHp;
+  // I-frames: half a second after a hit nothing hurts you, and you blink (the snapshot's iv)
+  run(g, 1);
+  g.hurtPlayer(a, 10);
+  g.hurtPlayer(a, 10);
+  const blink = g.snapshot().P.find((q) => q.id === a.id).iv === 1;
+  check('a hit gives I-frames: a second hit right after does nothing', a.maxHp - a.hp === 10 && blink && a.iframe === HIT_IFRAMES, `took ${a.maxHp - a.hp}, iv ${blink}`);
+  run(g, HIT_IFRAMES + 0.05);
+  g.hurtPlayer(a, 10);
+  check('...and they last half a second', a.maxHp - a.hp === 20 && g.snapshot().P.find((q) => q.id === a.id).iv === 1, `took ${a.maxHp - a.hp}`);
+  // a drain's steady ticks neither wait for I-frames nor give them
+  a.hp = a.maxHp;
+  a.iframe = 0;
+  g.hurtPlayer(a, 5);
+  g.hurtPlayer(a, 5, null, true);
+  g.hurtPlayer(a, 5, null, true);
+  check('...but a steady drain goes through them', a.maxHp - a.hp === 15, `took ${a.maxHp - a.hp}`);
+  a.hp = a.maxHp;
+  a.iframe = 0;
   b.fx.add('lastStand');
   g.hurtPlayer(b, 9999);
   run(g, 3.5);
@@ -394,6 +414,12 @@ const run = (g, seconds, input) => tick(g, { seconds, input });
   // souls: kills inside the zone count, kills outside don't
   check('souls step started', g.step.type === 'souls');
   const zone = g.ss.zone;
+  // a turret between the two: it skips the zombie outside the circle for the one inside
+  const out = g.spawnZombie('walker', zone.x + zone.r + 2, zone.z, false), inn = g.spawnZombie('walker', zone.x - 2, zone.z, false);
+  const tur = { kind: 'turret', owner: p.id, x: zone.x + zone.r, z: zone.z, range: 12 };
+  check('turrets only aim inside a soul collector\'s circle', g.turretTarget(tur, null) === inn, `out ${g.turretTarget(tur, inn) === out}`);
+  out.dead = inn.dead = true;
+  g.zombies = g.zombies.filter((z) => !z.dead);
   const far = g.spawnZombie('walker', zone.x + zone.r + 5, zone.z, false);
   g.damageZombie(far, 1e9, p.id, 'bullet');
   for (let i = 0; i < 15; i++) g.damageZombie(g.spawnZombie('walker', zone.x + 1, zone.z, false), 1e9, p.id, 'bullet');
@@ -612,6 +638,43 @@ const run = (g, seconds, input) => tick(g, { seconds, input });
   const got = b.xp + (b.rank > rank ? 1e6 : 0);
   const want = Math.round(zb.def.points / 5 / (1 + TEAM_XP.split));
   check('co-op XP: full within 12m of a teammate\'s kill, a quarter beyond 48m, split for the team', shares.join() === '100,100,63,25,25' && got === want, `${shares}, got ${got} of ${want}`);
+}
+
+{
+  // dropped magazines: likelier the emptier the killer's gun; they refill whoever needs one
+  const g = quiet(FARM, 2);
+  const [a, b] = g.players;
+  b.x = a.x + 8;
+  const w = g.curWeapon(a), ws = g.wstat(a, w);
+  const full = g.magChance(a);
+  w.mag = 0;
+  w.reserve = 0;
+  const empty = g.magChance(a);
+  w.reserve = Math.floor((ws.mag + ws.reserve) / 2);
+  const half = g.magChance(a);
+  check('a kill drops a magazine 2% of the time with a full gun, 15% empty', Math.abs(full - AMMO_DROP.min) < 1e-9 && Math.abs(empty - AMMO_DROP.max) < 1e-9 && Math.abs(half - (AMMO_DROP.min + AMMO_DROP.max) / 2) < 0.01, `${full} ${half.toFixed(3)} ${empty}`);
+  // kills with an empty gun: some drop one
+  w.mag = w.reserve = 0;
+  let drops = 0;
+  for (let i = 0; i < 400; i++) {
+    const n = g.pickups.length;
+    g.killZombie(g.spawnZombie('walker', a.x + 30, a.z + 30, false), a, 'bullet');
+    if (g.pickups.length > n && g.pickups[g.pickups.length - 1].kind === 'mag') drops++;
+  }
+  check('...and kills do drop them about that often', drops > 400 * 0.08 && drops < 400 * 0.24, `${drops} of 400`);
+  g.pickups = [];
+  g.zombies = [];
+  // b's gun is full: a magazine at b's feet waits; at a's it's taken
+  g.pickups.push({ id: g.nextId++, kind: 'mag', x: b.x, z: b.z, t: AMMO_DROP.life });
+  run(g, 0.1);
+  const waited = g.pickups.length === 1;
+  w.mag = 0;
+  w.reserve = 3;
+  g.pickups.push({ id: g.nextId++, kind: 'mag', x: a.x, z: a.z, t: AMMO_DROP.life });
+  run(g, 0.1);
+  check('a magazine waits for someone short of ammo, then refills the magazine and adds one to reserve', waited && g.pickups.every((k) => k.x !== a.x) && w.mag === ws.mag && w.reserve === 3 + ws.mag, `${w.mag}/${w.reserve}`);
+  run(g, AMMO_DROP.life);
+  check('...and an untaken one is gone after 20s', !g.pickups.some((k) => k.kind === 'mag'));
 }
 
 done();

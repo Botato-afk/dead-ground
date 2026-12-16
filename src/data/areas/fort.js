@@ -89,9 +89,9 @@ export const FORT_AREAS = {
       ['wall', 4, 44, 4, 60, CONCRETE],
       ['wall', 67, 11, 67, 27, CONCRETE],
       ['wall', 67, 44, 67, 60, CONCRETE],
-      ['lamp', 6, 20, LAMP],
+      ['lamp', 7, 20, LAMP],
       ['lamp', 60, 30, LAMP],
-      ['lamp', 6, 52, LAMP],
+      ['lamp', 7, 52, LAMP],
       ['barrel', 47, 7],
       ['barrel', 48, 7],
       ['crate', 55, 7],
@@ -146,7 +146,7 @@ export const FORT_AREAS = {
       { m: 'boathouse', at: [40, 47] },
       { m: 'trenchline', at: [6, 46] },
       { m: 'lookout', at: [57, 16] },
-      { m: 'landing', at: [57, 44] },
+      { m: 'landing', at: [58, 44] },
     ],
     props: [
       // keep filler off the roads

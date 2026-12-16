@@ -43,10 +43,11 @@ export const SKILLS = {
 export const SKILL_IDS = Object.keys(SKILLS);
 
 // XP needed to go from in-run level `rank` to the next. Each level-up gives one web point.
-// Fitted with npm run budget (docs/progression-design.md, the skill point targets).
-export const XP_CURVE = { base: 200, step: 145 };
+// The first level costs base (about 8 walkers: the starting skill comes in the first fight), each
+// one after it step more. Flattened from 200 + 145 a level after playtests found levelling slow.
+export const XP_CURVE = { base: 100, step: 100 };
 export function xpForLevel(rank) {
-  return XP_CURVE.base + rank * XP_CURVE.step;
+  return XP_CURVE.base + (rank - 1) * XP_CURVE.step;
 }
 
 // Zombie-facing numbers (skill damage, wall and turret HP, field burn) grow 10% per threat level.

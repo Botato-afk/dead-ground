@@ -1,8 +1,11 @@
 // Spawns each boss next to a pair of invulnerable players and checks that it uses
 // its signature abilities without throwing.
 import { result, done, makeGame, tick } from './helpers.mjs';
+import { plainMap } from '../dist/testkit.mjs';
 
-// each boss and its signature abilities, fought on the test farm's open farmland
+// each boss and its signature abilities, fought on an empty map: the players back away and close
+// in to vary the range, and on a real map a tree in the way could keep them too close for a
+// ranged ability (the Harvester's hook wants 6-17 m) and fail the check for the wrong reason
 const BOSSES = [
   ['harvester', ['sweep', 'hook']],
   ['abomination', ['bile', 'devour']],
@@ -12,10 +15,9 @@ const BOSSES = [
 ];
 
 for (const [type, signature] of BOSSES) {
-  const game = makeGame({ seed: 99, chars: ['brick', 'doc'], names: 'AB' });
+  const game = makeGame({ map: plainMap(96), seed: 99, chars: ['brick', 'doc'], names: 'AB' });
   game.calmT = 1e9; // no regular spawns; we control them
-  // fight in the open: the last start is the Farmstead's (farmland, not the woods)
-  const sp = game.world.spots.playerSpawn.at(-1);
+  const sp = game.world.spots.playerSpawn[0];
   for (const p of game.players) [p.x, p.z] = [sp.x + p.id, sp.z];
   const boss = game.spawnZombie(type, sp.x + 9, sp.z, false);
   const used = {};

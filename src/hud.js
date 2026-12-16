@@ -40,7 +40,7 @@ export class Hud {
       <div class="msg"><div class="msg-main"></div><div class="msg-sub"></div></div>
       <div class="notes"></div>
       <div class="levelup"><div class="lu-title"></div><div class="lu-cards"></div><div class="lu-hint">Esc: save the point for later</div></div>
-      <div class="vote"><div class="vote-title"></div><div class="vote-cards"></div><div class="vote-hint">Click a card or press its number. No votes: the first one.</div></div>
+      <div class="vote"><div class="vote-title"></div><div class="vote-cards"></div><div class="vote-hint">Pick a card (click or its number), then again to confirm. No votes: the first one.</div></div>
       <div class="prompt"><div class="prompt-text"></div><div class="prompt-bar"><div></div></div></div>
       <div class="player card">
         <div class="pts-row"><span class="coin">●</span><span class="pts"></span><span class="pts-pop"></span></div>
@@ -115,18 +115,19 @@ export class Hud {
       return;
     }
     this.set('voteTitle', el.voteTitle, `Choose the next objective · ${V.t}s`);
-    const mine = (V.v.find(([id]) => id === me.id) || [])[1];
+    const [, mine, sure] = V.v.find(([id]) => id === me.id) || [];
     const key = JSON.stringify([V.o, V.v]);
     if (key === this.voteKey) return;
     this.voteKey = key;
     el.voteCards.innerHTML = V.o.map(([slot, area, tier, card, rewards], i) => {
-      const n = V.v.filter(([, k]) => k === i).length;
+      // a tick per confirmed vote, a ring per vote still open
+      const on = V.v.filter(([, k]) => k === i), n = on.filter(([, , c]) => c).length;
       const chips = rewards ? rewards.split(',').map((r) => `<span class="vote-chip">${REWARDS[r] || r}</span>`).join('') : '';
-      return `<div class="vote-card ${slot} ${mine === i ? 'mine' : ''}" data-vote="${i + 1}">
+      return `<div class="vote-card ${slot} ${mine === i ? (sure ? 'mine sure' : 'mine') : ''}" data-vote="${i + 1}">
         <div class="lu-key">${i + 1}</div><div class="vote-slot">${VOTE_SLOT[slot] || slot}</div>
         <div class="vote-area">${esc(area)} <span>${'◆'.repeat(tier)}</span></div>
         <div class="vote-text">${esc(card)}</div><div class="vote-chips">${chips}</div>
-        <div class="vote-count">${n ? '✔'.repeat(n) : ''}</div></div>`;
+        <div class="vote-count">${'✔'.repeat(n)}${'○'.repeat(on.length - n)}${mine === i && !sure ? ' <span>press again to confirm</span>' : ''}</div></div>`;
     }).join('');
   }
 
@@ -292,6 +293,9 @@ export class Hud {
         case 'nuke':
           restartAnim(this.el.flash, 'on');
           break;
+        case 'kaboom':
+          if (e.f) restartAnim(this.el.flash, 'on');
+          break;
         case 'note':
           if (e.p === -1 || e.p === localId) this.note(e.s);
           break;
@@ -431,13 +435,14 @@ export class Hud {
     el.levelup.classList.toggle('show', offer.length > 0);
     if (offer.length) {
       // rebuild the cards only when the offer changes, not every frame
-      const key = offer.join(',') + ':' + me.wp;
+      const key = offer.join(',') + ':' + me.wp + ':' + (this.offerArmed || '');
       if (key !== this.luKey) {
         this.luKey = key;
         const roots = !me.sk;
         el.levelup.classList.toggle('roots', roots);
         const last = offer.length > 1 ? `1–${offer.length}` : '1';
-        el.luTitle.textContent = roots ? `Choose your starting skill: press ${last}` : `Spend a skill point: press ${last}` + (me.wp > 1 ? ` (${me.wp} to spend)` : '');
+        // a card takes two presses (or clicks): the first only picks it out
+        el.luTitle.textContent = (roots ? `Choose your starting skill: press ${last}` : `Spend a skill point: press ${last}`) + ', then again to confirm' + (!roots && me.wp > 1 ? ` (${me.wp} to spend)` : '');
         el.luCards.innerHTML = offer.map((id, i) => {
           const n = NODES.get(id);
           const c = charOf(n.skill || me.sk);
@@ -445,7 +450,8 @@ export class Hud {
           const name = n.kind === 'R' ? `${c.name} <span>· ${n.name}</span>` : `${esc(n.name)} <span>· ${kindLabel(n)}</span>`;
           const desc = n.kind === 'R' ? n.desc.replace(/\s*Look:.*$/, '') : n.desc;
           const col = n.kind === 'M' && !n.cond ? '#a39a8f' : hex(c.color);
-          return `<div class="lu-card" data-pick="${i + 1}" style="--c:${col}"><div class="lu-key">${i + 1}</div><div class="lu-name">${name}</div><div class="lu-desc">${esc(desc)}</div></div>`;
+          const armed = id === this.offerArmed;
+          return `<div class="lu-card${armed ? ' armed' : ''}" data-pick="${i + 1}" style="--c:${col}"><div class="lu-key">${i + 1}</div><div class="lu-name">${name}${armed ? ' <em>press again to confirm</em>' : ''}</div><div class="lu-desc">${esc(desc)}</div></div>`;
         }).join('');
       }
     } else this.luKey = '';

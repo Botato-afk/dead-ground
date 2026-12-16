@@ -33,12 +33,19 @@ export const RUN = {
 // say the result ({count}, {time}, {limit}). Tuned with npm run budget toward about 2 minutes an
 // objective, walking there included.
 export const OBJ = {
-  time: 3.5, // defend timers
+  defend: 2, // defend timers: the templates' 30-60 s become 60-120 s (playtests found longer relentless)
+  overtime: 0.1, // ...and 10% longer for each overtime objective (the first after the finale is +10%)
+  limit: 3.5, // time limits (timed station repairs)
   hunt: 3, // kills for a hunt...
   souls: 2, // ...and for a soul collector (only kills inside its circle count)...
   countTeam: 0.35, // ...plus this share for each player past the first
   collect: 2.5, // items to collect (no more than the area has places for)
-  hold: 4, // seconds held on each station; a time limit between stations grows like a defend timer, plus the extra hold
+  // seconds held on each station, solo, plus holdTeam for each player past the first: a team splits
+  // up across the stations, so a station's hold grows with the team and the whole step takes about
+  // as long either way (a playtest found 3 stations x 24s alone a slog). A time limit between
+  // stations grows like a defend timer, plus the extra hold.
+  hold: 1.6,
+  holdTeam: 0.8,
   escort: 0.6, // escort speed
   trips: 3, // loads a delivery hauls, each from its own pickup (fewer if the area has fewer)
 };
@@ -83,15 +90,16 @@ function placeName(g, s) {
 const listOf = (xs) => (xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs.at(-1));
 
 // a template's numbers times OBJ (a boss step's count is how many bosses: left alone)
-function lengthen(step, t, players) {
+// ot: which overtime objective this is (1 for the first after the finale), 0 before
+function lengthen(step, t, players, ot = 0) {
   const r5 = (v) => Math.round(v / 5) * 5;
-  if (t.type === 'defend' || t.type === 'survive') step.time = r5(t.time * OBJ.time);
+  if (t.type === 'defend' || t.type === 'survive') step.time = r5(t.time * OBJ.defend * (1 + OBJ.overtime * ot));
   else if (t.type === 'hunt' || t.type === 'souls') step.count = Math.round(t.count * OBJ[t.type] * (1 + OBJ.countTeam * (players - 1)));
   else if (t.type === 'collect') step.count = Math.round(t.count * OBJ.collect);
   else if (t.type === 'escort') step.speed = +(t.speed * OBJ.escort).toFixed(2);
   else if (t.type === 'activate') {
-    step.hold = Math.round(t.hold * OBJ.hold);
-    if (t.timeLimit) step.timeLimit = r5(t.timeLimit * OBJ.time + (step.hold - t.hold) * t.spots.length);
+    step.hold = Math.round(t.hold * (OBJ.hold + OBJ.holdTeam * (players - 1)));
+    if (t.timeLimit) step.timeLimit = r5(t.timeLimit * OBJ.limit + (step.hold - t.hold) * t.spots.length);
   }
 }
 
@@ -104,7 +112,7 @@ export function makeObjective(g, a, t) {
     return c.length ? c[rng.int(0, c.length - 1)] : null;
   };
   const step = { ...t, area: a.key };
-  lengthen(step, t, g.players.length);
+  lengthen(step, t, g.players.length, g.run && g.run.phase === 'overtime' ? g.run.links + 1 : 0);
   if (t.type === 'collect') {
     const all = slots(t.spots);
     if (all.length < t.count) return null;
@@ -132,8 +140,11 @@ export function makeObjective(g, a, t) {
     step.from = step.froms[0];
     step.trips = step.froms.length;
   } else if (t.type === 'escort') {
+    // a start and an end a player can walk between: the drone follows the walking route
     step.from = pick(t.from);
-    step.to = step.from && pick(t.to, [step.from]);
+    if (!step.from) return null;
+    const ends = rng.shuffle(slots(t.to).filter((s) => Math.hypot(s.x - step.from.x, s.z - step.from.z) > 6));
+    step.to = ends.find((s) => g.gridPath(step.from, s));
     if (!step.to) return null;
   } else if (t.spot) {
     step.spot = pick(t.spot);
@@ -275,15 +286,20 @@ function openVote(g) {
     g.emit({ k: 'msg', s: 'No more running', sub: offers[0].step.text });
     return beginOffer(g, offers[0]);
   }
-  g.run.vote = { offers, votes: {}, t: RUN.vote };
+  g.run.vote = { offers, votes: {}, sure: {}, t: RUN.vote };
   g.emit({ k: 'vote' });
 }
 
-// player p wants offer i (0-based); a later vote replaces an earlier one
+// player p wants offer i (0-based): the first press picks it, a second press of the same offer
+// confirms it. A different offer replaces the pick (and takes back a confirmation).
 export function castVote(g, p, i) {
   const v = g.run && g.run.vote;
   if (!v || !(i >= 0 && i < v.offers.length)) return false;
-  v.votes[p.id] = i;
+  if (v.votes[p.id] === i) v.sure[p.id] = true;
+  else {
+    v.votes[p.id] = i;
+    delete v.sure[p.id];
+  }
   return true;
 }
 
@@ -291,7 +307,8 @@ export function updateRun(g, dt) {
   const v = g.run.vote;
   if (!v) return;
   v.t -= dt;
-  const all = g.players.length > 0 && g.players.every((p) => p.id in v.votes);
+  // it ends early once everyone has confirmed; when time runs out, picks count confirmed or not
+  const all = g.players.length > 0 && g.players.every((p) => v.sure[p.id]);
   if (all || v.t <= 0) beginOffer(g, v.offers[winner(g, v)]);
 }
 
@@ -406,7 +423,8 @@ function giveReward(g, kind, tier) {
 }
 
 // ------------------------------------------------------------------ views
-// the vote as the snapshot carries it: offers [slot, area, tier, card, rewards], votes, seconds left
+// the vote as the snapshot carries it: offers [slot, area, tier, card, rewards], votes [id, offer,
+// confirmed], seconds left
 export function voteView(g) {
   const v = g.run && g.run.vote;
   if (!v) return null;
@@ -415,7 +433,7 @@ export function voteView(g) {
       const a = areaOf(g, o.area) || {};
       return [o.slot, a.name || '', a.tier || 1, o.step.card, o.rewards.join(',')];
     }),
-    v: Object.entries(v.votes).map(([id, i]) => [+id, i]),
+    v: Object.entries(v.votes).map(([id, i]) => [+id, i, v.sure[id] ? 1 : 0]),
     t: Math.max(0, Math.ceil(v.t)),
   };
 }

@@ -149,7 +149,21 @@ ipcMain.handle('app:fullscreen', (_e, on) => {
   win.setFullScreen(next);
   return next;
 });
-ipcMain.handle('app:args', () => ({ smoke: isSmoke && !isPerf && !isTrailer && !stressRole && !crashTest, perf: isPerf, finale: isFinale, stress: stressRole, crashtest: crashTest, vector: argv.includes('--vector'), dev: isDev, playtest }));
+// Playtest telemetry (src/telemetry.js): dev runs only (never an installed build or a test
+// harness), one folder per run under playtests/ (git-ignored)
+const teleOn = !app.isPackaged && !isSmoke;
+const teleDir = (name) => path.join(__dirname, '..', 'playtests', String(name).replace(/[^\w.-]/g, '_'));
+ipcMain.handle('tele:start', (_e, name) => {
+  fs.mkdirSync(teleDir(name), { recursive: true });
+  return true;
+});
+ipcMain.handle('tele:write', (_e, name, text) => fs.appendFileSync(path.join(teleDir(name), 'log.jsonl'), String(text)));
+ipcMain.handle('tele:shot', async (_e, name, file) => {
+  const img = await win.webContents.capturePage();
+  fs.writeFileSync(path.join(teleDir(name), String(file).replace(/[^\w.-]/g, '_') + '.png'), img.toPNG());
+  return true;
+});
+ipcMain.handle('app:args', () => ({ telemetry: teleOn, smoke: isSmoke && !isPerf && !isTrailer && !stressRole && !crashTest, perf: isPerf, finale: isFinale, stress: stressRole, crashtest: crashTest, vector: argv.includes('--vector'), dev: isDev, playtest }));
 
 // Smoke test: the renderer reports when it wants screenshots taken.
 ipcMain.handle('smoke:shot', async (_e, name) => {

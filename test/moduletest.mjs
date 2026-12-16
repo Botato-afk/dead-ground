@@ -127,9 +127,11 @@ function playRun(map, seed) {
         const evac = g.run.vote.offers.findIndex((o) => o.slot === 'evac');
         input.acts.vote = 1 + Math.max(0, evac);
       }
-      const [z] = nearestZombie(g, p, 25);
-      if (z) Object.assign(input, { ax: z.x, az: z.z, fire: true });
       const o = g.objectiveView();
+      // in a zone (a defend, the soul collector) it waits for zombies to come in: kills outside
+      // the collector's circle don't count
+      const [z] = nearestZombie(g, p, o.zone ? o.zone[2] : 25);
+      if (z) Object.assign(input, { ax: z.x, az: z.z, fire: true });
       const goal = o.zone ? { x: o.zone[0], z: o.zone[1] } : o.mk.length ? { x: o.mk[0][0], z: o.mk[0][1] } : null;
       if (goal) {
         if (Math.hypot(goal.x - p.x, goal.z - p.z) > 1 && o.mk[0]?.[2] !== 2) [p.x, p.z] = [goal.x, goal.z];

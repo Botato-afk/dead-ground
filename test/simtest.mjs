@@ -8,7 +8,17 @@ let botRng = Math.random;
 const seedOf = (s) => [...s].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261);
 
 function bot(game, p, god) {
-  const [best] = nearestZombie(game, p, 25);
+  // at a soul collector only kills inside its circle count: wait for zombies to come in
+  const souls = game.soulZone();
+  let [best] = nearestZombie(game, p, 25);
+  if (souls) {
+    best = null;
+    let bd = 25;
+    for (const z of game.zombies) {
+      const d = Math.hypot(z.x - p.x, z.z - p.z);
+      if (!z.dead && d < bd && Math.hypot(z.x - souls.x, z.z - souls.z) < souls.r) [best, bd] = [z, d];
+    }
+  }
   const input = { mx: 0, mz: 0, ax: p.x + 1, az: p.z, fire: false, use: false, acts: {} };
   if (best) {
     input.ax = best.x; input.az = best.z; input.fire = true;

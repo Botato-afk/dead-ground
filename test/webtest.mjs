@@ -81,7 +81,7 @@ check('quick pick: the six roots before a skill', offerOf([], null).length === 6
 check('quick pick: everything when three or fewer are open', offerOf([ROOT_ID.brick], 'brick').length === 3);
 // Rules checked at every step of scripted runs (which nodes are open changes as sectors get
 // built, so fixed examples would go stale): each skill, taking card 1, 2 or 3 every level.
-const broken = { legal: [], count: [], lanes: [], big: [], next: [], stable: [] };
+const broken = { legal: [], count: [], lanes: [], big: [], sigs: [], next: [], stable: [] };
 for (const skill of SKILL_IDS) for (const card of [0, 1, 2]) {
   const h = new Set(['hub', ROOT_ID[skill]]);
   for (let step = 0; step < 40; step++) {
@@ -91,9 +91,16 @@ for (const skill of SKILL_IDS) for (const card of [0, 1, 2]) {
     const last = [...h].pop();
     if (!o.every((id) => open.includes(id))) broken.legal.push(where);
     if (o.length !== Math.min(3, open.length) || new Set(o).size !== o.length) broken.count.push(where);
-    if (new Set(o.map(laneOf)).size !== Math.min(o.length, new Set(open.map(laneOf)).size)) broken.lanes.push(where);
     const bigOpen = open.some((id) => BIG.has(NODES.get(id).kind));
+    // lanes spread when it's all minors (big nodes come first, wherever they are)
+    if (!bigOpen && new Set(o.map(laneOf)).size !== Math.min(o.length, new Set(open.map(laneOf)).size)) broken.lanes.push(where);
+    // every open big node is offered before any minor (when there's room for them all)
+    const bigs = open.filter((id) => BIG.has(NODES.get(id).kind));
     if (bigOpen && !BIG.has(NODES.get(o[0]).kind)) broken.big.push(where);
+    if (bigs.length && !(bigs.length >= 3 ? o.every((id) => BIG.has(NODES.get(id).kind)) : bigs.every((id) => o.includes(id)))) broken.big.push(where);
+    // an open signature set is offered whole
+    const sigs = open.filter((id) => NODES.get(id).kind === 'S');
+    if (sigs.length && !sigs.slice(0, 3).every((id) => o.includes(id))) broken.sigs.push(where);
     if (!bigOpen && open.some((id) => NODES.get(id).parents.includes(last)) && !NODES.get(o[0]).parents.includes(last)) broken.next.push(where);
     if (quickPickOffer(new Set(h), skill).join() !== o.join()) broken.stable.push(where);
     h.add(o[Math.min(card, o.length - 1)]);
@@ -102,8 +109,9 @@ for (const skill of SKILL_IDS) for (const card of [0, 1, 2]) {
 const first3 = (a) => a.slice(0, 3).join('; ');
 check('quick pick: only nodes you could take', !broken.legal.length, first3(broken.legal));
 check('quick pick: three different cards (fewer only when fewer are open)', !broken.count.length, first3(broken.count));
-check('quick pick: as many directions as are open', !broken.lanes.length, first3(broken.lanes));
-check('quick pick: an open big node is the first card', !broken.big.length, first3(broken.big));
+check('quick pick: as many directions as are open (all minors)', !broken.lanes.length, first3(broken.lanes));
+check('quick pick: open big nodes come before any minor', !broken.big.length, first3(broken.big));
+check('quick pick: an open signature set is offered whole', !broken.sigs.length, first3(broken.sigs));
 check('quick pick: otherwise the node after your last pick comes first', !broken.next.length, first3(broken.next));
 check('quick pick: the same web gives the same cards', !broken.stable.length, first3(broken.stable));
 // a built big node is never hidden behind minors: walk up from one to a root, hold that path

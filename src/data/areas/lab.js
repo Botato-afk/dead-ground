@@ -92,7 +92,7 @@ export const LAB_AREAS = {
       { m: 'security', at: [7, 36] },
       { m: 'elevator', at: [8, 52], rot: 3 },
       { m: 'uplink', at: [56, 24] },
-      { m: 'storage', at: [24, 52] },
+      { m: 'storage', at: [25, 52] },
     ],
     props: [
       ...WALLS,
@@ -106,8 +106,8 @@ export const LAB_AREAS = {
       ['solid', 4, 23, 2, 2, { kind: 'tank', h: 2 }],
       ['solid', 63, 44, 2, 2, { kind: 'tank', h: 2 }],
       ['solid', 45, 63, 2, 2, { kind: 'tank', h: 2 }],
-      ['barrel', 67, 24],
       ['barrel', 67, 25],
+      ['barrel', 67, 26],
       ['barrel', 48, 50],
       ['barrel', 47, 50],
       ['crate', 50, 47],

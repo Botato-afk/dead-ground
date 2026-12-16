@@ -1,7 +1,7 @@
 // One check per built skill-web node: does it do what its text says? Every check's name starts
 // with the node's name (test/webtest.mjs fails a built node that has none here).
 import { DT, check, done, makeGame, idle, tick } from './helpers.mjs';
-import { WEB, playerSpeed } from '../dist/testkit.mjs';
+import { WEB, playerSpeed, DRONE } from '../dist/testkit.mjs';
 
 // node name -> id, for the behaviour nodes (stat minors are covered by webtest's stat checks)
 const BY_NAME = new Map([...WEB.NODES.values()].filter((n) => n.fx).map((n) => [n.name, n.id]));
@@ -38,13 +38,16 @@ function cast(g, p, ang = 0, at = 5) {
 }
 const step = (g, seconds = DT) => tick(g, { seconds });
 // percent of a small hit player p takes (healed back after)
+// the share of a 20-damage hit p takes (a probe: I-frames and shield set aside, then put back)
 function taken(g, p) {
-  const hp = p.hp, sh = p.shield;
+  const hp = p.hp, sh = p.shield, iv = p.iframe;
   p.shield = 0;
+  p.iframe = 0;
   g.hurtPlayer(p, 20);
   const out = hp - p.hp;
   p.hp = hp;
   p.shield = sh;
+  p.iframe = iv;
   return Math.round((out / 20) * 10000) / 100;
 }
 // a zombie that stays put
@@ -525,14 +528,35 @@ const shot = (g, t) => {
   check('Ammo Feed: placing a turret tops up your magazine; allies within 4m of it reload 25% faster', gun.mag === mag && gun.reserve === 100 - mag && near.aura.reload === 0.25 && far.aura.reload === 0, `${gun.mag}/${mag}, ${near.aura.reload} / ${far.aura.reload}`);
 }
 {
-  const { g, p, t } = sparks('Field Repairs');
-  t.hp = t.maxHp / 2;
+  // the ally places nothing: the burst and the aura both come from p's turret
+  const g = gameAs('sparks', 'brick');
+  const [p, ally] = g.players;
+  give(g, p, 'Field Repairs');
+  // the turret goes down just in front of p; the ally stands off to the side, within 4m of it
+  ally.x = p.x;
+  ally.z = p.z + 2.5;
+  const far = g.players.find((q) => q !== p && q !== ally);
+  const t = cast(g, p, 0);
+  const burst = [p.shield, ally.shield]; // (plus the one tick of aura the cast takes)
+  // the aura: 3 a second, however many of your turrets are near
+  p.x = ally.x = t.x + 1;
+  p.z = t.z;
+  ally.z = t.z + 2;
+  cast(g, p, 0);
+  p.shield = ally.shield = 0;
   step(g, 1);
-  const near = t.hp / t.maxHp - 0.5;
-  p.x = t.x - 6;
-  const h = t.hp;
+  const aura = p.shield;
+  step(g, 10);
+  const capped = [p.shield, ally.shield];
+  p.x = t.x + 8;
+  p.shield = 0;
   step(g, 1);
-  check('Field Repairs: standing within 3m repairs your turret 2.5% of its HP a second', Math.abs(near - 0.025) < 0.001 && t.hp === h, `${(near * 100).toFixed(2)}%`);
+  const away = p.shield;
+  const hp = t.hp = t.maxHp / 2;
+  step(g, 1);
+  check('Field Repairs: placing a turret gives you and allies within 4m a 15 shield; within 4m you gain 3 a second up to 30',
+    burst.every((b) => Math.abs(b - 15) < 0.1) && Math.abs(aura - 3) < 0.1 && capped[0] === 30 && capped[1] === 30 && away === 0 && t.hp === hp && (!far || far.shield === 0),
+    `burst ${burst}, aura ${aura.toFixed(2)}/s, cap ${capped}, away ${away}`);
 }
 {
   const { g, p, t } = sparks('Bulwark Mode');
@@ -675,11 +699,56 @@ const shot = (g, t) => {
 {
   const { g, p, t } = sparks('Drone Mode');
   const base = sparks().t;
-  p.x += 3;
-  step(g);
+  const moved = (f) => {
+    const x = t.x, z = t.z;
+    f();
+    return Math.hypot(t.x - x, t.z - z);
+  };
+  // within 5m it holds still, turning around included (it used to whip round behind you)
+  // (a sidestep: walk right into it and it moves out of your way)
+  const still = moved(() => {
+    p.z += 1.5;
+    p.ang += Math.PI;
+    step(g, 1);
+  });
+  check('Drone Mode: a drone that deals 30% less damage and holds still while you\'re within 5m', DRONE.leash === 5 && t.drone && !t.cells.length && still < 0.05 && Math.abs(t.dmg / base.dmg - 0.7) < 1e-9, `moved ${still.toFixed(2)}m`);
+  // go further and it trails after you: easing in, not jumping, and settling within 5m
+  p.x += 12;
+  const first = moved(() => step(g, 0.1));
+  step(g, 4);
+  const away = Math.hypot(t.x - p.x, t.z - p.z);
+  check('...and trails after you when you go further, easing in and settling within 5m', first < 0.5 && away <= DRONE.leash && away >= DRONE.settle - 0.5, `first 0.1s ${first.toFixed(2)}m, then ${away.toFixed(2)}m from you`);
+  // it can be attacked: a zombie whose swing reaches it before you hits it
+  // (just past the drone, on the far side from you)
+  const zb = zed(g, 'walker', t.x + ((t.x - p.x) / away) * 0.6, t.z + ((t.z - p.z) / away) * 0.6);
   const h = t.hp;
-  g.damageStruct(t, 500);
-  check('Drone Mode: a drone that follows you, can\'t be attacked, deals 30% less damage', t.drone && !t.cells.length && Math.hypot(t.x - p.x, t.z - p.z) < 1.2 && t.hp === h && Math.abs(t.dmg / base.dmg - 0.7) < 1e-9, `${Math.hypot(t.x - p.x, t.z - p.z).toFixed(2)}m from you`);
+  step(g, 0.5);
+  check('...and zombies can attack it', t.hp < h && !zb.dead, `${h.toFixed(0)} → ${t.hp.toFixed(0)}`);
+}
+{
+  // two drones cast from the same spot spread out, and stay apart while following you
+  const { g, p, t } = sparks('Drone Mode');
+  const t2 = cast(g, p, 0);
+  step(g, 3);
+  const apart = Math.hypot(t.x - t2.x, t.z - t2.z);
+  p.x += 15;
+  let closest = Infinity;
+  for (let i = 0; i < 40; i++) {
+    step(g, 0.1);
+    closest = Math.min(closest, Math.hypot(t.x - t2.x, t.z - t2.z));
+  }
+  check('Drone Mode: drones push apart to about 4m, and keep apart while following', g.structs.includes(t) && g.structs.includes(t2) && apart > DRONE.gap - 0.5 && closest > DRONE.gap * 0.5, `${apart.toFixed(2)}m apart, closest ${closest.toFixed(2)}m on the move`);
+}
+{
+  // Drone Mode with Bulwark Mode: zombies near the drone go for it, so it pulls them off you
+  const { g, p, t } = sparks('Drone Mode', 'Bulwark Mode');
+  step(g);
+  const bx = t.x - p.x, bz = t.z - p.z, bl = Math.hypot(bx, bz);
+  const zb = g.spawnZombie('walker', t.x + (bx / bl) * 4, t.z + (bz / bl) * 4, false);
+  zb.state = 'move';
+  const h = t.hp, hp = p.hp;
+  step(g, 4);
+  check('Drone Mode + Bulwark Mode: zombies near the drone attack it instead of you', t.hp < h && p.hp === hp, `drone ${h.toFixed(0)} → ${t.hp.toFixed(0)}, you ${hp} → ${p.hp}`);
 }
 {
   const { g, p, t } = sparks('Emplacement');
@@ -687,11 +756,18 @@ const shot = (g, t) => {
   check('Emplacement: one turret, 3× as long (2 minutes), double HP', !g.structs.includes(t) && g.structs.includes(t2) && t.maxLife === 120 && Math.abs(t.maxHp - 400 * 2 * WAVE) < 1e-6, `${t.maxLife}s, ${t.maxHp} HP`);
 }
 {
+  // the gap a turret leaves between shots, at an unmarked zombie and then at one you shot
   const { g, p, t } = sparks('Paint Marker');
-  const near = dummy(g, t.x + 2, t.z), far = dummy(g, t.x + 6, t.z + 1);
-  const before = g.turretTarget(t, null);
-  g.damageZombie(far, 1, p.id, 'bullet');
-  check('Paint Marker: turrets target zombies you shot in the last 3s first', before === near && g.turretTarget(t, null) === far);
+  const zb = dummy(g, t.x + 2, t.z);
+  const gap = () => {
+    t.cd = 0;
+    step(g);
+    return t.cd + DT;
+  };
+  const plain = gap();
+  g.damageZombie(zb, 1, p.id, 'bullet');
+  const marked = gap();
+  check('Paint Marker: turrets fire 15% faster at zombies you shot in the last 3s', Math.abs(plain / marked - 1.15) < 0.02, `${(plain / marked).toFixed(3)}×`);
 }
 {
   const { g, p, ally, t } = sparks('Target Painter');

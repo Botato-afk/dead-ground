@@ -17,4 +17,7 @@ contextBridge.exposeInMainWorld('native', {
   testCrash: () => ipcRenderer.invoke('crash:test'),
   trailerSave: (data, ext, name) => ipcRenderer.invoke('trailer:save', data, ext, name),
   smokeDone: (report) => ipcRenderer.invoke('smoke:done', report),
+  teleStart: (name) => ipcRenderer.invoke('tele:start', name),
+  teleWrite: (name, text) => ipcRenderer.invoke('tele:write', name, text),
+  teleShot: (name, file) => ipcRenderer.invoke('tele:shot', name, file),
 });

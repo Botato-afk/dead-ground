@@ -66,18 +66,23 @@ export const FARM_MODULES = {
   cropfield: {
     name: 'the crop field',
     size: [34, 27],
+    // a gate on every side, so an objective inside is never a long walk around
     doors: [
       { side: 's', at: 4, w: 4 },
       { side: 'w', at: 12, w: 4 },
+      { side: 'n', at: 15, w: 4 },
+      { side: 'e', at: 11, w: 4 },
     ],
     build(m) {
       m.decor('crops', 2, 2, { w: 30, d: 23 });
-      m.fence(0, 0, 33, 0);
+      m.fence(0, 0, 14, 0);
+      m.fence(19, 0, 33, 0);
       m.fence(0, 26, 3, 26);
       m.fence(8, 26, 33, 26);
       m.fence(0, 1, 0, 11);
       m.fence(0, 16, 0, 25);
-      m.fence(33, 1, 33, 25);
+      m.fence(33, 1, 33, 10);
+      m.fence(33, 15, 33, 25);
       m.reserve(0, 0, 34, 27);
       m.decor('scarecrow', 17, 13);
       m.slot(['part', 'pickup'], 29, 4);

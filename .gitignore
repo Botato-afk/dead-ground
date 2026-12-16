@@ -5,3 +5,4 @@ test/shots/
 test/smoke-*.txt
 test/pkg-*.txt
 .vscode/
+playtests/

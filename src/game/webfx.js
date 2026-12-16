@@ -12,24 +12,32 @@ export function quickPickOffer(held, skill) {
   if (!skill) return SKILL_ORDER.map((s) => ROOT_ID[s]);
   const options = takeable(held, skill); // node ids you could take right now (already legal)
   const last = [...held].pop();
-  // Rank: big nodes (notables, signatures, sidegrades, capstones) before minors, so an exciting
-  // pick is never hidden; then nodes that continue from your last pick; then data order.
-  // Deterministic on purpose: the offer is rebuilt every frame and must not flicker.
-  const big = (id) => (NODES.get(id).kind !== 'M' ? 1 : 0);
+  // Rank: nodes that continue from your last pick first, then data order. Deterministic on
+  // purpose: the offer is rebuilt every frame and must not flicker.
   const next = (id) => (NODES.get(id).parents.includes(last) ? 1 : 0);
   const ranked = options
-    .map((id, i) => ({ id, i, score: big(id) * 2 + next(id) }))
-    .sort((a, b) => b.score - a.score || a.i - b.i);
-  // Fill the three cards one lane at a time, so a level-up shows different directions
-  // rather than three steps down the same branch; repeat lanes only when no other is open.
+    .map((id, i) => ({ id, i, score: next(id) }))
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .map((r) => r.id);
+  const kind = (id) => NODES.get(id).kind;
   const offer = [], lanes = new Set();
-  for (const r of ranked) {
-    if (offer.length === 3) break;
-    if (lanes.has(laneOf(r.id))) continue;
-    lanes.add(laneOf(r.id));
-    offer.push(r.id);
-  }
-  for (const r of ranked) if (offer.length < 3 && !offer.includes(r.id)) offer.push(r.id);
+  // Fill cards from a list one lane at a time, so a level-up shows different directions rather
+  // than three steps down one branch; a lane repeats only when the list has no other.
+  const fill = (list) => {
+    for (const id of list) {
+      if (offer.length === 3) return;
+      if (offer.includes(id) || lanes.has(laneOf(id))) continue;
+      lanes.add(laneOf(id));
+      offer.push(id);
+    }
+    for (const id of list) if (offer.length < 3 && !offer.includes(id)) offer.push(id);
+  };
+  // 1) a signature set, whole: it's a pick-one-of-three, and someone who never opens the web
+  //    should still see all three. 2) Other big nodes (notables, sidegrades, capstones) before
+  //    any minor, so an exciting pick is never hidden. 3) Minors.
+  for (const id of ranked) if (kind(id) === 'S' && offer.length < 3) offer.push(id), lanes.add(laneOf(id));
+  fill(ranked.filter((id) => kind(id) !== 'S' && kind(id) !== 'M'));
+  fill(ranked.filter((id) => kind(id) === 'M'));
   return offer;
 }
 
