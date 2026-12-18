@@ -40,6 +40,11 @@ export const FIELD_REPAIRS = { r: 4, burst: 15, rate: 3, cap: 30 };
 // a finished objective blasts away the zombies within r of the team (bosses and mini-bosses stay),
 // so the vote and the calm after it start quiet. No points, XP or Salvage for them.
 export const KABOOM = { r: 30 };
+// Precision Strike (Rook signature): charges held, damage of a shell times dmg, seconds from the
+// call to the hit (the barrage takes 1), and the recharge of each charge
+// Forward Observer: how far a shell steers to land on a zombie
+export const SPOTTER_R = 3;
+export const PRECISION = { charges: 3, dmg: 3, delay: 0.3, recharge: 9 };
 // Drone Mode: a drone holds still while its owner stays within leash, and trails after them once
 // they go further, settling back at settle. Drones keep gap apart (and owner from you), pushed apart
 // softly rather than snapped. speed is its top speed as a multiple of its owner's.
@@ -467,7 +472,7 @@ export class Game {
       p.skill = node.root;
       p.char = node.root;
     }
-    const before = p.mods;
+    const before = p.mods, chargesBefore = p.maxCharges;
     this.recomputeWeb(p);
     // one-off effects of a stat changing
     const hp = (p.mods.maxHp || 0) - (before.maxHp || 0);
@@ -476,7 +481,8 @@ export class Game {
       p.maxHp += hp;
       p.hp += hp;
     }
-    const extra = (p.mods.charges || 0) - (before.charges || 0);
+    // (from a minor's +charges or a big node's: Tempest, Air Superiority, Precision Strike)
+    const extra = p.maxCharges - chargesBefore;
     if (node.root) {
       p.charges = p.maxCharges;
       p.abilityCd = 0;
@@ -499,7 +505,8 @@ export class Game {
       const fx = NODES.get(id).fx;
       if (fx) p.fx.add(fx);
     }
-    p.maxCharges = p.skill ? SKILLS[p.skill].base.charges + (mods.charges || 0) + (p.fx.has('tempest') || p.fx.has('airSuperiority') ? 1 : 0) : 0;
+    const extra = (p.fx.has('tempest') || p.fx.has('airSuperiority') ? 1 : 0) + (p.fx.has('precisionStrike') ? PRECISION.charges - 1 : 0);
+    p.maxCharges = p.skill ? SKILLS[p.skill].base.charges + (mods.charges || 0) + extra : 0;
   }
 
   // the starting skill's numbers after web bonuses (wave scaling is applied where they are used)
@@ -523,7 +530,8 @@ export class Game {
     if (p.fx.has('magRefill')) st.mags = true;
     if (p.fx.has('fieldRations')) Object.assign(st, { heal: 35, shield: 25 });
     if (p.fx.has('grenadeCrate')) st.grenades += 1;
-    if (p.fx.has('precisionStrike')) Object.assign(st, { shells: 1, damage: st.damage * 3, radius: st.radius * 0.6, spread: 0, cooldown: st.cooldown * 0.5 });
+    // Precision Strike: a quick-fire cannon, one fast heavy shell per charge
+    if (p.fx.has('precisionStrike')) Object.assign(st, { shells: 1, damage: st.damage * PRECISION.dmg, spread: 0, delay: PRECISION.delay, cooldown: PRECISION.recharge });
     // Doc's field nodes
     if (p.fx.has('sanctuary')) Object.assign(st, { heal: 85, invuln: 1.5 });
     if (p.fx.has('grandField')) Object.assign(st, { radius: st.radius * 1.4, zone: st.zone * 2 });
@@ -2022,7 +2030,8 @@ export class Game {
 
   airstrike(p, st, scale, ax, az) {
     const fx = p.fx;
-    const props = { dmg: st.damage * scale, r: st.radius, pid: p.id, napalm: st.napalm, ab: true };
+    // Forward Observer: each shell steers onto the nearest zombie near where it lands (shellLand)
+    const props = { dmg: st.damage * scale, r: st.radius, pid: p.id, napalm: st.napalm, ab: true, ...(fx.has('forwardObserver') ? { spot: SPOTTER_R } : {}) };
     const n0 = this.strikes.length;
     let tx = p.x, tz = p.z, area = st.spread + st.radius;
     if (fx.has('dangerClose')) {
@@ -2034,12 +2043,10 @@ export class Game {
         this.strikes.push({ t: 0.15, x: p.x + Math.cos(a) * ring, z: p.z + Math.sin(a) * ring, ...props, knock });
       }
     } else {
-      // Forward Observer: anywhere you can point at, 1s slower
-      const fo = fx.has('forwardObserver');
-      const { dx, dz } = aimClamp(p.x, p.z, ax, az, 0, fo ? 1e4 : 28);
+      const { dx, dz } = aimClamp(p.x, p.z, ax, az, 0, 28);
       tx = p.x + dx;
       tz = p.z + dz;
-      const t0 = fo ? 2 : 1;
+      const t0 = st.delay ?? 1;
       if (fx.has('creepingBarrage')) {
         // Creeping Barrage: a line from 2m in front of you to the target, walked over 3s
         const d = Math.hypot(dx, dz) || 1, sx = p.x + (dx / d) * 2, sz = p.z + (dz / d) * 2;
@@ -2076,6 +2083,16 @@ export class Game {
     const o = this.playerById(s.pid);
     const fx = o ? o.fx : NO_FX, scale = threatScale(this.threat);
     if (s.follow && !s.follow.dead) [s.x, s.z] = [s.follow.x, s.follow.z];
+    else if (s.spot) {
+      // Forward Observer: onto the nearest zombie within reach, rather than empty ground
+      let best = null, bd = s.spot * s.spot;
+      for (const z of this.zombies) {
+        if (z.dead) continue;
+        const d = dist2(z.x, z.z, s.x, s.z);
+        if (d < bd) [best, bd] = [z, d];
+      }
+      if (best) [s.x, s.z] = [best.x, best.z];
+    }
     let dmg = s.dmg;
     // Fire Mission: close to where another of your shells landed lately
     if (o) {

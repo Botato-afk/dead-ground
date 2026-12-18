@@ -26,6 +26,7 @@ function give(g, p, ...names) {
     p.web.add(BY_NAME.get(nm));
   }
   g.recomputeWeb(p);
+  p.charges = p.maxCharges;
 }
 // one tick with player p using the ability aimed at angle ang (5m out unless `at` says where);
 // returns the new structure or null
@@ -1168,9 +1169,34 @@ const landed = (g, shells) => () => !shells.some((s) => g.strikes.includes(s));
 {
   const { g, p } = rook(['Precision Strike']);
   const tx = p.x + 6, tz = p.z + 1;
+  const full = p.charges === 3 && p.maxCharges === 3;
   const { shells } = strike(g, p, tx, tz);
   const s = shells[0];
-  check('Precision Strike: one shell on the target, 3× damage, 60% blast, half the recharge', shells.length === 1 && Math.hypot(s.x - tx, s.z - tz) < 1e-9 && Math.abs(s.dmg - SHELL * 3) < 1e-9 && Math.abs(s.r - 3.3 * 0.6) < 1e-9 && g.abilityStats(p).cooldown === 14, `${shells.length} shell, ${s.dmg}, r ${s.r}`);
+  check('Precision Strike: 3 charges, each one shell on the target 0.3s after the call, 3× damage', full && shells.length === 1 && Math.hypot(s.x - tx, s.z - tz) < 1e-9 && Math.abs(s.dmg - SHELL * 3) < 1e-9 && Math.abs(s.r - 3.3) < 1e-9 && s.t <= 0.3 + 1e-9 && s.t > 0.3 - 2 * DT, `${shells.length} shell, ${s.dmg}, r ${s.r}, lands in ${s.t.toFixed(2)}s, ${p.maxCharges} charges`);
+  check('...with a 9s recharge per charge', g.abilityStats(p).cooldown === 9 && p.charges === 2, `${g.abilityStats(p).cooldown}s, ${p.charges} left`);
+}
+{
+  // taken for real (allocate), a big node's new charge slots arrive full, as a minor's do
+  const { g, p } = rook();
+  const id = BY_NAME.get('Precision Strike');
+  p.web.add(WEB.ADJ.get(id).find((n) => WEB.NODES.get(n).kind !== 'S'));
+  g.recomputeWeb(p);
+  p.charges = 1;
+  p.webPts = 1;
+  const took = g.allocate(p, id);
+  check('a big node\'s new charges arrive full when you take it', took && p.maxCharges === 3 && p.charges === 3, `took ${took}, ${p.charges}/${p.maxCharges}`);
+}
+{
+  // two quick Precision shots on one spot: the second gets Fire Mission's bonus
+  const { g, p } = rook(['Precision Strike', 'Fire Mission']);
+  const zb = dummy(g, p.x + 6, p.z);
+  strike(g, p, zb.x, zb.z);
+  step(g, 0.5);
+  const first = zb.maxHp - zb.hp;
+  strike(g, p, zb.x, zb.z);
+  step(g, 0.5);
+  const second = zb.maxHp - zb.hp - first;
+  check('Precision Strike + Fire Mission: a quick second shot on the same spot gets +15%', Math.abs(second / first - 1.15) < 0.01, `${first.toFixed(0)} then ${second.toFixed(0)}`);
 }
 {
   const { g, p } = rook(['Creeping Barrage']);
@@ -1352,11 +1378,17 @@ const landed = (g, shells) => () => !shells.some((s) => g.strikes.includes(s));
   check('Danger Close: a ring of shells 3.5m around you at once, throwing zombies 3m away', shells.length === 6 && ring && Math.abs(a.x - p.x - 5) < 0.05 && lost(a) > 0, `thrown to ${(a.x - p.x).toFixed(2)}m`);
 }
 {
+  // a shell that would land 2.5m from a zombie steers onto it; one with none within 3m stays put
   const { g, p } = rook(['Forward Observer']);
-  const { shells, ev } = strike(g, p, p.x + 40, p.z);
-  const at = ev.find((e) => e.k === 'strike');
+  const zb = dummy(g, p.x + 8, p.z + 2.5);
+  g.strikes.push({ t: 0, x: p.x + 8, z: p.z, r: 1, dmg: SHELL, pid: p.id, ab: true, spot: 3 });
+  const far = { t: 0, x: p.x + 8, z: p.z - 8, r: 1, dmg: SHELL, pid: p.id, ab: true, spot: 3 };
+  g.strikes.push(far);
+  step(g);
+  // and the strike itself marks its shells, landing as soon as a normal barrage's
+  const { shells } = strike(g, p, p.x + 6, p.z);
   const first = Math.min(...shells.map((s) => s.t));
-  check('Forward Observer: no range limit, and shells land 1s later', Math.abs(at.x - p.x - 40) < 1e-6 && first > 2 - 2 * DT && first <= 2, `target ${(at.x - p.x).toFixed(1)}m, first shell in ${first.toFixed(2)}s`);
+  check('Forward Observer: shells steer onto the nearest zombie within 3m, with no delay', lost(zb) === SHELL && Math.abs(far.z - (p.z - 8)) < 1e-9 && shells.every((s) => s.spot === 3) && first <= 1 + 1e-9, `hit ${lost(zb).toFixed(0)}, first shell in ${first.toFixed(2)}s`);
 }
 {
   const { g, p } = rook(['Danger Pay']);
